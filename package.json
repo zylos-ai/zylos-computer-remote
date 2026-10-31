@@ -1,0 +1,35 @@
+{
+  "name": "zylos-computer-remote",
+  "version": "0.1.0",
+  "private": true,
+  "description": "Direct device gateway for the Coco Computer Use Mac client: lets the local Zylos agent screenshot, click and type on the owner's Mac.",
+  "type": "module",
+  "main": "src/index.js",
+  "scripts": {
+    "start": "node src/index.js",
+    "test": "node --test --test-concurrency=1 test/*.test.js",
+    "computer": "node scripts/computer.js"
+  },
+  "homepage": "https://github.com/zylos-ai/zylos-computer-remote#readme",
+  "bugs": {
+    "url": "https://github.com/zylos-ai/zylos-computer-remote/issues"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/zylos-ai/zylos-computer-remote.git"
+  },
+  "keywords": [
+    "zylos",
+    "computer-remote",
+    "computer-use",
+    "agent"
+  ],
+  "author": "Zylos AI",
+  "license": "MIT",
+  "engines": {
+    "node": ">=22.0.0"
+  },
+  "dependencies": {
+    "ws": "^8.18.3"
+  }
+}

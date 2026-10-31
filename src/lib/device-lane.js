@@ -1,0 +1,216 @@
+// Device lane: the public surface (Caddy /computer-remote/* strips the prefix
+// and proxies here). Serves exactly the cws-connect device gateway paths:
+//   POST /device/v1/pair    {code, public_key, device_name, os_version, client_version} -> {device_id}
+//   POST /device/v1/unpair  {device_id, ts, sig=ES256("device_id|ts")}                 -> {ok:true}
+//   GET  /device/v1/ws      hello -> auth -> auth_ok, ping/pong, status,
+//                           action.request/action.result, session.event, session.end
+// Everything else is 404. No agent operation is reachable from here.
+
+import http from 'node:http';
+import crypto from 'node:crypto';
+import { WebSocketServer } from 'ws';
+import { parseDevicePublicKey, verifyDeviceSignature, authMessage, unpairMessage, keyFingerprint } from './crypto.js';
+import { DeviceConn, CLOSE_UNAUTHORIZED, CLOSE_UNPAIRED, CLOSE_HEARTBEAT_TIMEOUT } from './hub.js';
+
+const PATH_PAIR = '/device/v1/pair';
+const PATH_UNPAIR = '/device/v1/unpair';
+const PATH_WS = '/device/v1/ws';
+const MAX_FRAME = 16 << 20;
+const MAX_BODY = 64 << 10;
+
+export function sendJSON(res, status, body) {
+  const b = JSON.stringify(body);
+  res.writeHead(status, { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(b), 'Cache-Control': 'no-store' });
+  res.end(b);
+}
+
+export function readJSON(req, limit) {
+  return new Promise((resolve, reject) => {
+    let size = 0;
+    const chunks = [];
+    req.on('data', (c) => {
+      size += c.length;
+      if (size > limit) { reject(Object.assign(new Error('body too large'), { status: 413 })); req.destroy(); return; }
+      chunks.push(c);
+    });
+    req.on('end', () => {
+      try { resolve(JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')); } catch { reject(Object.assign(new Error('invalid_json'), { status: 400 })); }
+    });
+    req.on('error', reject);
+  });
+}
+
+/**
+ * Client IP for the bad-code limiter. Behind Cloudflare -> Caddy the socket
+ * peer is always 127.0.0.1, so prefer CF-Connecting-IP, then the leftmost
+ * X-Forwarded-For entry. Both are spoofable by a direct caller; the global
+ * failure cap bounds brute force regardless.
+ */
+export function clientIP(req) {
+  const cf = req.headers['cf-connecting-ip'];
+  if (typeof cf === 'string' && cf.trim()) return cf.trim();
+  const xff = req.headers['x-forwarded-for'];
+  if (typeof xff === 'string' && xff.trim()) return xff.split(',')[0].trim();
+  return req.socket.remoteAddress || 'unknown';
+}
+
+function pathOf(req) {
+  try { return new URL(req.url, 'http://x').pathname; } catch { return ''; }
+}
+
+function withinSkew(ts, now, skewMs) {
+  return Number.isInteger(ts) && Math.abs(now - ts * 1000) <= skewMs;
+}
+
+export function createDeviceLane({ cfg, store, codes, limiter, hub, log, now = Date.now }) {
+  const server = http.createServer(async (req, res) => {
+    const p = pathOf(req);
+    try {
+      if (p === PATH_PAIR && req.method === 'POST') return await pair(req, res);
+      if (p === PATH_UNPAIR && req.method === 'POST') return await unpair(req, res);
+      if (p === PATH_WS) return sendJSON(res, 426, { error: 'upgrade_required' });
+      return sendJSON(res, 404, { error: 'not_found' });
+    } catch (err) {
+      if (err.status) return sendJSON(res, err.status, { error: err.message });
+      log.error(`device-lane: ${req.method} ${p} failed: ${err.message}`);
+      return sendJSON(res, 500, { error: 'internal' });
+    }
+  });
+
+  async function pair(req, res) {
+    const ip = clientIP(req);
+    const t = now();
+    if (!limiter.allow(ip, t)) return sendJSON(res, 429, { error: 'rate_limited' });
+    const body = await readJSON(req, MAX_BODY);
+    const entry = codes.consume(body.code, t);
+    if (!entry) {
+      limiter.fail(ip, t);
+      log.info(`pair: invalid code from ${ip}`);
+      return sendJSON(res, 400, { error: 'invalid_code' });
+    }
+    const point = parseDevicePublicKey(body.public_key);
+    if (!point) {
+      // The code is already spent (one-shot, as in cws-connect): mint a new one.
+      return sendJSON(res, 400, { error: 'invalid_public_key' });
+    }
+    const name = String(body.device_name || '').trim().slice(0, 120) || entry.name || 'Mac';
+    const d = store.add({
+      point, name, now: t,
+      osVersion: String(body.os_version || '').slice(0, 200),
+      clientVersion: String(body.client_version || '').slice(0, 64),
+    });
+    log.info(`pair: device ${d.device_id} "${d.name}" key=${keyFingerprint(point)}`);
+    return sendJSON(res, 200, { device_id: d.device_id });
+  }
+
+  async function unpair(req, res) {
+    const body = await readJSON(req, MAX_BODY);
+    const d = typeof body.device_id === 'string' ? store.get(body.device_id) : null;
+    const t = now();
+    if (!d || !withinSkew(body.ts, t, cfg.signatureSkewMs)
+        || !verifyDeviceSignature(Buffer.from(d.public_key, 'base64'), unpairMessage(body.device_id, body.ts), body.sig)) {
+      return sendJSON(res, 401, { error: 'unauthorized' });
+    }
+    store.remove(d.device_id);
+    hub.kick(d.device_id, CLOSE_UNPAIRED, 'unpaired');
+    log.info(`unpair: device ${d.device_id} unpaired itself`);
+    return sendJSON(res, 200, { ok: true });
+  }
+
+  // ---------------------------------------------------------------- WebSocket
+
+  const wss = new WebSocketServer({ noServer: true, maxPayload: MAX_FRAME, perMessageDeflate: false });
+
+  server.on('upgrade', (req, socket, head) => {
+    if (pathOf(req) !== PATH_WS) {
+      socket.end('HTTP/1.1 404 Not Found\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+      return;
+    }
+    wss.handleUpgrade(req, socket, head, (ws) => serveWS(ws, clientIP(req)));
+  });
+
+  function serveWS(ws, ip) {
+    const nonce = crypto.randomBytes(32).toString('base64url');
+    let conn = null;
+    let hbTimer = null;
+    const authTimer = setTimeout(() => {
+      log.info(`ws: auth timeout from ${ip}`);
+      ws.close(CLOSE_UNAUTHORIZED, 'unauthorized');
+    }, cfg.authTimeoutMs);
+
+    ws.on('error', () => {});
+    ws.send(JSON.stringify({ v: 1, type: 'hello', id: crypto.randomUUID(), nonce, server_time: Math.floor(now() / 1000) }));
+
+    ws.on('message', (data, isBinary) => {
+      let m;
+      try { m = JSON.parse(isBinary ? Buffer.from(data).toString('utf8') : data.toString('utf8')); } catch { m = null; }
+      if (!conn) return handshake(m);
+      conn.lastSeen = now();
+      if (!m || typeof m !== 'object') return;
+      switch (m.type) {
+        case 'ping': conn.send('pong'); break;
+        case 'pong': break;
+        case 'status':
+          if (typeof m.state === 'string') conn.state = m.state;
+          if (m.permissions && typeof m.permissions === 'object') conn.permissions = m.permissions;
+          break;
+        case 'action.result':
+          if (!hub.deliver(conn, m)) log.info(`ws: unmatched action.result device=${conn.deviceId} call=${String(m.call_id).slice(0, 64)}`);
+          break;
+        case 'session.event':
+          log.info(`ws: session event device=${conn.deviceId} session=${String(m.session_id).slice(0, 64)} event=${String(m.event).slice(0, 32)}`);
+          if (['kill_switch', 'user_takeover', 'permission_lost'].includes(m.event)) hub.endSession(conn.deviceId, m.session_id, m.event, false);
+          break;
+        default: break;
+      }
+    });
+
+    function handshake(m) {
+      clearTimeout(authTimer);
+      const t = now();
+      const d = m && m.type === 'auth' && typeof m.device_id === 'string' ? store.get(m.device_id) : null;
+      const ok = d && withinSkew(m.ts, t, cfg.signatureSkewMs)
+        && verifyDeviceSignature(Buffer.from(d.public_key, 'base64'), authMessage(nonce, m.device_id, m.ts), m.sig);
+      if (!ok) {
+        log.info(`ws: auth rejected from ${ip}`);
+        ws.close(CLOSE_UNAUTHORIZED, 'unauthorized');
+        return;
+      }
+      conn = new DeviceConn(ws, d.device_id);
+      conn.lastSeen = t;
+      conn.clientVersion = String(m.client_version || '').slice(0, 64);
+      if (m.permissions && typeof m.permissions === 'object') conn.permissions = m.permissions;
+      if (Array.isArray(m.displays)) conn.displays = m.displays.slice(0, 8);
+      hub.register(conn);
+      store.touch(d.device_id, t, conn.clientVersion ? { client_version: conn.clientVersion } : {});
+      conn.send('auth_ok', {
+        heartbeat_s: Math.max(1, Math.round(cfg.heartbeatMs / 1000)),
+        policy: { max_batch: cfg.maxBatch, call_timeout_s: Math.round(cfg.callTimeoutMs / 1000) },
+      });
+      log.info(`ws: device ${d.device_id} online (client ${conn.clientVersion || '?'})`);
+      hbTimer = setInterval(() => {
+        const n = now();
+        if (n - conn.lastSeen > cfg.offlineAfterMs) {
+          log.info(`ws: device ${conn.deviceId} heartbeat timeout`);
+          conn.close(CLOSE_HEARTBEAT_TIMEOUT, 'heartbeat timeout');
+          return;
+        }
+        conn.send('ping');
+        hub.endIdleSessions(conn.deviceId, n);
+      }, cfg.heartbeatMs);
+    }
+
+    ws.on('close', () => {
+      clearTimeout(authTimer);
+      clearInterval(hbTimer);
+      if (conn) {
+        if (!conn.closed) conn.close(1000, '');
+        hub.unregister(conn);
+        if (store.get(conn.deviceId)) store.touch(conn.deviceId, now());
+        log.info(`ws: device ${conn.deviceId} offline`);
+      }
+    });
+  }
+
+  return { server, wss };
+}

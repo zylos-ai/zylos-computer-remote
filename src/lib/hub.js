@@ -1,0 +1,134 @@
+// Device session table + dispatch. Mirrors cws-connect
+// internal/transport/device/hub.go: one live socket per device (a newer one
+// replaces the older, close 4000), one agent session per device (idle-ended
+// with session.end), per-session actions/minute cap, call_id-correlated
+// action.request / action.result.
+
+import crypto from 'node:crypto';
+
+export const CLOSE_REPLACED = 4000;
+export const CLOSE_UNPAIRED = 4001;
+export const CLOSE_UNAUTHORIZED = 4401;
+export const CLOSE_HEARTBEAT_TIMEOUT = 4408;
+
+export function envelope(type, fields = {}) {
+  return JSON.stringify({ ...fields, v: 1, type, id: crypto.randomUUID() });
+}
+
+export class DeviceConn {
+  constructor(ws, deviceId) {
+    this.ws = ws;
+    this.deviceId = deviceId;
+    this.pending = new Map(); // call_id -> resolve
+    this.closed = false;
+    this.lastSeen = Date.now();
+    this.connectedAt = Date.now();
+    this.state = 'idle';
+    this.permissions = {};
+    this.displays = [];
+    this.clientVersion = '';
+  }
+
+  send(type, fields) {
+    if (this.closed || this.ws.readyState !== 1) return false;
+    this.ws.send(envelope(type, fields));
+    return true;
+  }
+
+  close(code, reason) {
+    if (this.closed) return;
+    this.closed = true;
+    for (const resolve of this.pending.values()) resolve({ lost: true });
+    this.pending.clear();
+    try { this.ws.close(code, reason); } catch { /* already closing */ }
+    // A peer that never completes the close handshake must not linger.
+    setTimeout(() => { try { this.ws.terminate(); } catch { /* gone */ } }, 2000).unref();
+  }
+}
+
+export class Hub {
+  constructor(cfg, log) {
+    this.cfg = cfg;
+    this.log = log;
+    this.conns = new Map();    // device_id -> DeviceConn
+    this.sessions = new Map(); // device_id -> {id, lastUsed, actions[]}
+  }
+
+  register(conn) {
+    const old = this.conns.get(conn.deviceId);
+    this.conns.set(conn.deviceId, conn);
+    if (old && old !== conn) old.close(CLOSE_REPLACED, 'replaced by a newer connection');
+  }
+
+  unregister(conn) {
+    if (this.conns.get(conn.deviceId) === conn) this.conns.delete(conn.deviceId);
+  }
+
+  live(deviceId) {
+    const c = this.conns.get(deviceId);
+    return c && !c.closed ? c : null;
+  }
+
+  kick(deviceId, code, reason) {
+    const c = this.conns.get(deviceId);
+    this.conns.delete(deviceId);
+    this.sessions.delete(deviceId);
+    if (c) c.close(code, reason);
+  }
+
+  /** Returns {id} or {id, rateLimited:true}. */
+  session(deviceId, n, now) {
+    let s = this.sessions.get(deviceId);
+    if (!s || now - s.lastUsed >= this.cfg.sessionIdleMs) {
+      s = { id: crypto.randomUUID(), lastUsed: now, actions: [] };
+      this.sessions.set(deviceId, s);
+    }
+    s.actions = s.actions.filter((t) => now - t < 60_000);
+    if (s.actions.length + n > this.cfg.actionsPerMinute) return { id: s.id, rateLimited: true };
+    for (let i = 0; i < n; i++) s.actions.push(now);
+    s.lastUsed = now;
+    return { id: s.id };
+  }
+
+  endSession(deviceId, sessionId, reason, notify) {
+    const s = this.sessions.get(deviceId);
+    if (!s || (sessionId && s.id !== sessionId)) return;
+    this.sessions.delete(deviceId);
+    if (notify) this.live(deviceId)?.send('session.end', { session_id: s.id, reason });
+  }
+
+  endIdleSessions(deviceId, now) {
+    const s = this.sessions.get(deviceId);
+    if (s && now - s.lastUsed >= this.cfg.sessionIdleMs) this.endSession(deviceId, s.id, 'idle', true);
+  }
+
+  /**
+   * Sends action.request and waits for the matching action.result.
+   * Resolves {result} | {error:'device_offline'|'device_timeout'}.
+   */
+  dispatch(deviceId, req) {
+    const conn = this.live(deviceId);
+    if (!conn) return Promise.resolve({ error: 'device_offline' });
+    return new Promise((resolve) => {
+      const timer = setTimeout(() => {
+        conn.pending.delete(req.call_id);
+        resolve({ error: 'device_timeout' });
+      }, this.cfg.callTimeoutMs);
+      conn.pending.set(req.call_id, (v) => {
+        clearTimeout(timer);
+        conn.pending.delete(req.call_id);
+        resolve(v.lost ? { error: 'device_offline', message: 'connection lost during call' } : { result: v.result });
+      });
+      if (!conn.send('action.request', req)) {
+        conn.pending.get(req.call_id)?.({ lost: true });
+      }
+    });
+  }
+
+  deliver(conn, result) {
+    const resolve = conn.pending.get(result.call_id);
+    if (!resolve) return false;
+    resolve({ result });
+    return true;
+  }
+}

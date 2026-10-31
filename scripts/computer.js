@@ -1,0 +1,144 @@
+#!/usr/bin/env node
+/**
+ * Drive the owner's paired Mac (Coco Computer Use menu-bar app) through the
+ * local zylos-computer-remote service. Talks only to the loopback agent lane.
+ *
+ *   computer.js pair-code [--name NAME]          one-shot pairing code (10 min)
+ *   computer.js devices                          paired Macs, online / last seen
+ *   computer.js screenshot [--device ID] [--app BUNDLE]
+ *   computer.js act '<json>' [--device ID] [--app BUNDLE] [--no-screenshot]
+ *        <json> = [actions...]  or  {"actions":[...], "target_app"?, "task_hint"?, "screenshot_after"?}
+ *   computer.js apps [--device ID]               running apps + granted flag
+ *   computer.js unpair <device_id>
+ *
+ * Output is JSON on stdout. Screenshots are saved to a private temp file
+ * (0600) and only the path + size are printed; base64 never reaches stdout.
+ * Exit codes: 0 ok, 2 the Mac answered with a non-ok status, 1 usage/transport error.
+ */
+
+import fs from 'node:fs';
+import path from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { dataDir } from '../src/lib/config.js';
+import { buildBatchParams, interpretExecute } from '../src/lib/actions.js';
+
+export const CALL_TIMEOUT_MS = 120_000;
+// The service gives up on the device at 120s; wait slightly longer so its
+// device_timeout answer wins over a local abort.
+const HTTP_TIMEOUT_MS = CALL_TIMEOUT_MS + 10_000;
+
+function agentBase() {
+  if (process.env.COMPUTER_REMOTE_AGENT_URL) return process.env.COMPUTER_REMOTE_AGENT_URL.replace(/\/+$/, '');
+  let port = 3805;
+  try { port = Number(fs.readFileSync(path.join(dataDir(), 'agent.port'), 'utf8').trim()) || port; } catch { /* default */ }
+  return `http://127.0.0.1:${port}`;
+}
+
+function token() {
+  try {
+    return fs.readFileSync(path.join(dataDir(), 'agent.token'), 'utf8').trim();
+  } catch {
+    throw Object.assign(new Error(`cannot read ${path.join(dataDir(), 'agent.token')} - is zylos-computer-remote running?`), { code: 'service_unavailable' });
+  }
+}
+
+async function call(method, route, body) {
+  let res;
+  try {
+    res = await fetch(agentBase() + route, {
+      method,
+      headers: { 'Content-Type': 'application/json', 'X-Computer-Remote-Token': token() },
+      body: body === undefined ? undefined : JSON.stringify(body),
+      signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
+    });
+  } catch (err) {
+    if (err.code) throw err;
+    const msg = err.name === 'TimeoutError' ? `no answer within ${HTTP_TIMEOUT_MS / 1000}s` : `service unreachable (${err.cause?.code || err.message})`;
+    throw Object.assign(new Error(msg), { code: 'service_unavailable' });
+  }
+  const data = await res.json().catch(() => ({}));
+  if (!res.ok) throw Object.assign(new Error(data.message || data.error || `HTTP ${res.status}`), { status: res.status, code: data.error });
+  return data;
+}
+
+async function execute(device, action, params) {
+  const data = await call('POST', '/v1/execute', { device, action, params });
+  return { device_id: data.device_id, ...interpretExecute(data) };
+}
+
+export function parseArgs(argv) {
+  const opts = { _: [] };
+  for (let i = 0; i < argv.length; i++) {
+    const a = argv[i];
+    if (a === '--device' || a === '-d') opts.device = argv[++i];
+    else if (a === '--app') opts.app = argv[++i];
+    else if (a === '--name') opts.name = argv[++i];
+    else if (a === '--hint') opts.hint = argv[++i];
+    else if (a === '--no-screenshot') opts.noShot = true;
+    else opts._.push(a);
+  }
+  return opts;
+}
+
+export function actParams(raw, opts) {
+  if (raw === undefined) throw Object.assign(new Error(`act needs '<json actions>'`), { status: 400 });
+  let p;
+  try { p = JSON.parse(raw); } catch (e) { throw Object.assign(new Error(`act: invalid JSON (${e.message})`), { status: 400 }); }
+  if (Array.isArray(p)) p = { actions: p };
+  if (opts.app && !p.target_app) p.target_app = opts.app;
+  if (opts.hint && !p.task_hint) p.task_hint = opts.hint;
+  if (opts.noShot) p.screenshot_after = false;
+  return { device: opts.device || p.device, params: buildBatchParams(p) };
+}
+
+const COMMANDS = {
+  'pair-code': async (o) => {
+    const r = await call('POST', '/v1/pair-code', { name: o.name });
+    return { ...r, instructions: 'In the Coco Computer Use menu: Server URL = the public base (e.g. https://zylos101.coco.site/computer-remote), code = above, then "Pair this Mac".' };
+  },
+  devices: async () => call('GET', '/v1/devices'),
+  screenshot: async (o) => {
+    const params = { actions: [{ type: 'screenshot' }], screenshot_after: false };
+    if (o.app) params.target_app = o.app;
+    if (o.hint) params.task_hint = o.hint;
+    return execute(o.device, 'computer.batch', params);
+  },
+  act: async (o) => {
+    const { device, params } = actParams(o._[1], o); // validate before any network call
+    return execute(device, 'computer.batch', params);
+  },
+  apps: async (o) => execute(o.device, 'computer.list_apps', {}),
+  unpair: async (o) => {
+    const id = o._[1] || o.device;
+    if (!id) throw Object.assign(new Error('unpair needs a device_id'), { status: 400 });
+    return call('POST', '/v1/unpair', { device: id });
+  },
+};
+
+function usage() {
+  const src = fs.readFileSync(fileURLToPath(import.meta.url), 'utf8');
+  console.log(src.split('/**')[1].split('*/')[0].replace(/^ \* ?/gm, '').trim());
+}
+
+async function main() {
+  const opts = parseArgs(process.argv.slice(2));
+  const cmd = opts._[0];
+  if (!cmd || ['help', '--help', '-h'].includes(cmd)) { usage(); process.exit(0); }
+  const handler = COMMANDS[cmd];
+  if (!handler) { console.error(JSON.stringify({ error: `unknown command: ${cmd}` })); process.exit(1); }
+  try {
+    const result = await handler(opts);
+    console.log(JSON.stringify(result, null, 2));
+    process.exit(result.ok === false ? 2 : 0);
+  } catch (err) {
+    const payload = { error: err.message };
+    if (err.status) payload.status = err.status;
+    if (err.code) payload.code = err.code;
+    console.error(JSON.stringify(payload));
+    process.exit(1);
+  }
+}
+
+if (process.argv[1] && fileURLToPath(import.meta.url) === fs.realpathSync(process.argv[1])) {
+  main();
+}
