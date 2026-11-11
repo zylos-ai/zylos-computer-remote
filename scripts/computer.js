@@ -169,20 +169,21 @@ function usage() {
 async function main() {
   const opts = parseArgs(process.argv.slice(2));
   const cmd = opts._[0];
-  if (!cmd || ['help', '--help', '-h'].includes(cmd)) { usage(); process.exit(0); }
+  if (!cmd || ['help', '--help', '-h'].includes(cmd)) { usage(); return; }
   const handler = COMMANDS[cmd];
-  if (!handler) { console.error(JSON.stringify({ error: `unknown command: ${cmd}` })); process.exit(1); }
+  if (!handler) { console.error(JSON.stringify({ error: `unknown command: ${cmd}` })); process.exitCode = 1; return; }
   try {
     const result = await handler(opts);
     console.log(JSON.stringify(result, null, 2));
-    process.exit(result.ok === false ? 2 : 0);
+    // Let stdout drain naturally: immediate exit can truncate large piped observations.
+    process.exitCode = result.ok === false ? 2 : 0;
   } catch (err) {
     const payload = { error: err.message };
     if (err.status) payload.status = err.status;
     if (err.code) payload.code = err.code;
     if (err.recovery) payload.recovery = err.recovery;
     console.error(JSON.stringify(payload));
-    process.exit(1);
+    process.exitCode = 1;
   }
 }
 
