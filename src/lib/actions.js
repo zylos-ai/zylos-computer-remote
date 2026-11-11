@@ -7,10 +7,12 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { WINDOW_ACTIONS, normalizeWindowAction, requiredWindowCapabilities } from './window-actions.js';
 
 export const MAX_BATCH = 10;
 export const MAX_WAIT_MS = 5000;
 const SHOT_TTL_MS = 30 * 60 * 1000;
+const MAX_SCREENSHOT_BYTES = 12 << 20;
 
 function bad(message) { return Object.assign(new Error(message), { status: 400 }); }
 
@@ -37,14 +39,156 @@ function xy(a, i) {
   return { x: Math.round(x), y: Math.round(y) };
 }
 
+function backgroundClick(a, i, type) {
+  if (!Number.isInteger(a.pid) || a.pid <= 0) throw bad(`actions[${i}] ${type} needs a positive pid`);
+  if (!Number.isInteger(a.window_id) || a.window_id <= 0) throw bad(`actions[${i}] ${type} needs a positive CGWindowID`);
+  if (a.bundle_id !== undefined && (typeof a.bundle_id !== 'string' || !a.bundle_id)) {
+    throw bad(`actions[${i}] ${type} bundle_id must be a non-empty string`);
+  }
+  const button = a.button || 'left';
+  if (!['left', 'right', 'middle'].includes(button)) throw bad(`actions[${i}] ${type} button must be left|right|middle`);
+  return {
+    type,
+    ...xy(a, i),
+    ...(a.bundle_id ? { bundle_id: a.bundle_id } : {}),
+    pid: a.pid,
+    window_id: a.window_id,
+    button,
+  };
+}
+
+function backgroundTarget(a, i, type) {
+  if (!Number.isInteger(a.pid) || a.pid <= 0) throw bad(`actions[${i}] ${type} needs a positive pid`);
+  if (!Number.isInteger(a.window_id) || a.window_id <= 0) throw bad(`actions[${i}] ${type} needs a positive CGWindowID`);
+  if (a.bundle_id !== undefined && (typeof a.bundle_id !== 'string' || !a.bundle_id)) throw bad(`actions[${i}] ${type} bundle_id must be a non-empty string`);
+  return { ...(a.bundle_id ? { bundle_id: a.bundle_id } : {}), pid: a.pid, window_id: a.window_id };
+}
+
 const SCROLL_STEP = 1; // one notch per scroll_amount unit; down/right positive
+
+const EXPECT_FIELDS = new Set([
+  'role', 'subrole', 'title', 'label', 'bundle_id', 'pid', 'window_id', 'cg_window_id',
+  'enabled', 'focused', 'selected', 'expanded', 'checked',
+  'title_contains', 'label_contains', 'numeric_value', 'numeric_value_not',
+]);
+
+function normalizeExpect(a, i) {
+  if (a.expect === undefined) return {};
+  const raw = a.expect;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) throw bad(`actions[${i}].expect must be an object`);
+  const match = raw.match;
+  if (!match || typeof match !== 'object' || Array.isArray(match)) throw bad(`actions[${i}].expect.match must be an object`);
+  const entries = Object.entries(match);
+  if (entries.length < 1 || entries.length > 8) throw bad(`actions[${i}].expect.match needs 1..8 fields`);
+  for (const [key, value] of entries) {
+    if (!EXPECT_FIELDS.has(key) || !['string', 'number', 'boolean'].includes(typeof value)) throw bad(`actions[${i}].expect.match has unsupported field ${key}`);
+    if (key.endsWith('_contains') && (typeof value !== 'string' || !value)) throw bad(`actions[${i}].expect.match.${key} must be a non-empty string`);
+  }
+  const expect = { match: Object.fromEntries(entries) };
+  if (raw.value_equals !== undefined) {
+    if (typeof raw.value_equals !== 'string') throw bad(`actions[${i}].expect.value_equals must be a string`);
+    expect.value_equals = raw.value_equals;
+  }
+  if (raw.exists === false) expect.exists = false;
+  if (raw.timeout_ms !== undefined) {
+    if (!Number.isFinite(raw.timeout_ms)) throw bad(`actions[${i}].expect.timeout_ms must be finite`);
+    expect.timeout_ms = Math.max(0, Math.min(5000, Math.trunc(raw.timeout_ms)));
+  }
+  if (raw.poll_ms !== undefined) {
+    if (!Number.isFinite(raw.poll_ms)) throw bad(`actions[${i}].expect.poll_ms must be finite`);
+    expect.poll_ms = Math.max(50, Math.min(1000, Math.trunc(raw.poll_ms)));
+  }
+  return { expect };
+}
+
+function normalizeUntil(a, i) {
+  if (a.until === undefined) return {};
+  if (!a.until || typeof a.until !== 'object' || Array.isArray(a.until)) throw bad(`actions[${i}].until must be an object`);
+  const until = normalizeExpect({ expect: a.until }, i).expect;
+  return {
+    until,
+    ...(typeof a.bundle_id === 'string' && a.bundle_id ? { bundle_id: a.bundle_id } : {}),
+    ...(Number.isInteger(a.pid) && a.pid > 0 ? { pid: a.pid } : {}),
+    ...((typeof a.window_id === 'string' && a.window_id) || (Number.isInteger(a.window_id) && a.window_id >= 0) ? { window_id: a.window_id } : {}),
+    ...(Number.isFinite(a.poll_ms) ? { poll_ms: Math.max(50, Math.min(1000, Math.trunc(a.poll_ms))) } : {}),
+  };
+}
 
 export function normalizeAction(a, i = 0) {
   if (!a || typeof a !== 'object' || Array.isArray(a)) throw bad(`actions[${i}] must be an object`);
   const t = a.type || a.action;
+  if (WINDOW_ACTIONS.has(t)) return normalizeWindowAction({ ...a, type: t });
   switch (t) {
     case 'screenshot': return { type: 'screenshot' };
     case 'click': return { type: 'click', ...xy(a, i), button: a.button || 'left' };
+    case 'background_click': return { ...backgroundClick(a, i, 'background_click'), ...normalizeExpect(a, i) };
+    case 'background_double_click': return { ...backgroundClick(a, i, 'background_double_click'), ...normalizeExpect(a, i) };
+    case 'background_move': return { type: t, ...xy(a, i), ...backgroundTarget(a, i, t) };
+    case 'background_drag': {
+      if (!Array.isArray(a.path) || a.path.length !== 2) throw bad(`actions[${i}] background_drag needs exactly two path points`);
+      return { type: t, path: a.path.map((point, j) => xy(point, `${i}].path[${j}`)), ...backgroundTarget(a, i, t), button: a.button || 'left', ...normalizeExpect(a, i) };
+    }
+    case 'background_scroll': {
+      const target = backgroundTarget(a, i, t);
+      const p = xy(a, i);
+      const scroll_x = Number(a.scroll_x) || 0; const scroll_y = Number(a.scroll_y) || 0;
+      if (!scroll_x && !scroll_y) throw bad(`actions[${i}] background_scroll needs non-zero scroll_x or scroll_y`);
+      return { type: t, ...p, ...target, scroll_x, scroll_y, ...normalizeExpect(a, i) };
+    }
+    case 'background_keypress': return { type: t, ...backgroundTarget(a, i, t), keys: normalizeKeys(a.keys ?? a.text), ...normalizeExpect(a, i) };
+    case 'background_type': {
+      if (typeof a.text !== 'string' || !a.text) throw bad(`actions[${i}] background_type needs non-empty text`);
+      return { type: t, ...backgroundTarget(a, i, t), text: a.text, ...normalizeExpect(a, i) };
+    }
+    case 'ax_click': return { type: 'ax_click', ...xy(a, i) };
+    case 'ax_inspect': {
+      if (a.ref) throw bad(`actions[${i}] ax_inspect acquires a ref and does not accept ref`);
+      return Number.isFinite(a.x) || Array.isArray(a.coordinate) ? { type: 'ax_inspect', ...xy(a, i) } : { type: 'ax_inspect' };
+    }
+    case 'ax_snapshot': {
+      if (a.bundle_id !== undefined && (typeof a.bundle_id !== 'string' || !a.bundle_id)) {
+        throw bad(`actions[${i}] ax_snapshot bundle_id must be a non-empty string`);
+      }
+      if (a.pid !== undefined && (!Number.isInteger(a.pid) || a.pid <= 0)) {
+        throw bad(`actions[${i}] ax_snapshot pid must be a positive integer`);
+      }
+      if (a.window_id !== undefined && (typeof a.window_id !== 'string' || !a.window_id)) {
+        throw bad(`actions[${i}] ax_snapshot window_id must be a non-empty AX window id`);
+      }
+      return {
+        type: 'ax_snapshot',
+        max_depth: Number.isInteger(a.max_depth) ? Math.max(0, Math.min(8, a.max_depth)) : 5,
+        max_nodes: Number.isInteger(a.max_nodes) ? Math.max(1, Math.min(256, a.max_nodes)) : 128,
+        ...(a.bundle_id ? { bundle_id: a.bundle_id } : {}),
+        ...(Number.isInteger(a.pid) ? { pid: a.pid } : {}),
+        ...(a.window_id ? { window_id: a.window_id } : {}),
+        ...(Number.isFinite(a.timeout_ms) ? { timeout_ms: Math.max(100, Math.min(8000, Math.trunc(a.timeout_ms))) } : {}),
+      };
+    }
+    case 'list_windows': {
+      if (a.bundle_id !== undefined && (typeof a.bundle_id !== 'string' || !a.bundle_id)) {
+        throw bad(`actions[${i}] list_windows bundle_id must be a non-empty string`);
+      }
+      return { type: 'list_windows', ...(a.bundle_id ? { bundle_id: a.bundle_id } : {}) };
+    }
+    case 'ax_action': {
+      if (typeof a.ref !== 'string' || !a.ref) throw bad(`actions[${i}] ax_action needs ref`);
+      // `action` is also accepted as the top-level type alias.  When callers
+      // provide an explicit `type: "ax_action"`, preserve their wire-level
+      // `action: "focus"` instead of silently falling back to `press`.
+      const action = a.ax_action || a.name || (a.type === 'ax_action' ? a.action : null) || 'press';
+      if (!['press', 'focus', 'show_menu', 'confirm', 'cancel', 'increment', 'decrement'].includes(action)) throw bad(`actions[${i}] ax_action has unsupported action`);
+      return { type: 'ax_action', ref: a.ref, action };
+    }
+    case 'ax_set_value': {
+      if (typeof a.value !== 'string') throw bad(`actions[${i}] ax_set_value needs value`);
+      const target = typeof a.ref === 'string' && a.ref ? { ref: a.ref } : Number.isFinite(a.x) || Array.isArray(a.coordinate) ? xy(a, i) : {};
+      return { type: 'ax_set_value', ...target, value: a.value };
+    }
+    case 'ax_type': {
+      if (typeof a.text !== 'string' || a.text === '') throw bad(`actions[${i}] ax_type needs non-empty text`);
+      return { type: 'ax_type', ...(typeof a.ref === 'string' && a.ref ? { ref: a.ref } : {}), text: a.text };
+    }
     case 'left_click': return { type: 'click', ...xy(a, i), button: 'left' };
     case 'right_click': return { type: 'click', ...xy(a, i), button: 'right' };
     case 'middle_click': return { type: 'click', ...xy(a, i), button: 'middle' };
@@ -72,19 +216,38 @@ export function normalizeAction(a, i = 0) {
     case 'key': return { type: 'keypress', keys: normalizeKeys(a.keys ?? a.text) };
     case 'type': {
       if (typeof a.text !== 'string' || a.text === '') throw bad(`actions[${i}] type needs non-empty text`);
-      return { type: 'type', text: a.text };
+      if (a.mode !== undefined && !['insert', 'replace'].includes(a.mode)) throw bad(`actions[${i}] type mode must be insert|replace`);
+      if (a.delivery_mode !== undefined && !['auto', 'foreground'].includes(a.delivery_mode)) throw bad(`actions[${i}] type delivery_mode must be auto|foreground`);
+      if (a.ref !== undefined && (typeof a.ref !== 'string' || !a.ref)) throw bad(`actions[${i}] type ref must be a non-empty string`);
+      if (a.bundle_id !== undefined && (typeof a.bundle_id !== 'string' || !a.bundle_id)) throw bad(`actions[${i}] type bundle_id must be a non-empty string`);
+      if (a.pid !== undefined && (!Number.isInteger(a.pid) || a.pid <= 0)) throw bad(`actions[${i}] type pid must be a positive integer`);
+      if (a.window_id !== undefined && (!Number.isInteger(a.window_id) || a.window_id <= 0)) throw bad(`actions[${i}] type window_id must be a positive CGWindowID`);
+      return {
+        type: 'type', text: a.text,
+        ...(a.mode ? { mode: a.mode } : {}),
+        ...(a.delivery_mode ? { delivery_mode: a.delivery_mode } : {}),
+        ...(a.ref ? { ref: a.ref } : {}),
+        ...(a.bundle_id ? { bundle_id: a.bundle_id } : {}),
+        ...(Number.isInteger(a.pid) ? { pid: a.pid } : {}),
+        ...(Number.isInteger(a.window_id) ? { window_id: a.window_id } : {}),
+        ...normalizeExpect(a, i),
+      };
     }
     case 'wait': {
       const ms = a.ms ?? (Number.isFinite(a.duration) ? a.duration * 1000 : undefined);
       if (!Number.isFinite(ms) || ms < 0 || ms > MAX_WAIT_MS) throw bad(`actions[${i}] wait needs ms in 0..${MAX_WAIT_MS}`);
-      return { type: 'wait', ms: Math.round(ms) };
+      if (a.bundle_id !== undefined && (typeof a.bundle_id !== 'string' || !a.bundle_id)) throw bad(`actions[${i}] wait bundle_id must be a non-empty string`);
+      if (a.pid !== undefined && (!Number.isInteger(a.pid) || a.pid <= 0)) throw bad(`actions[${i}] wait pid must be a positive integer`);
+      if (a.window_id !== undefined && !((typeof a.window_id === 'string' && a.window_id) || (Number.isInteger(a.window_id) && a.window_id >= 0))) throw bad(`actions[${i}] wait window_id must be a semantic window id or CGWindowID`);
+      if (a.poll_ms !== undefined && !Number.isFinite(a.poll_ms)) throw bad(`actions[${i}] wait poll_ms must be finite`);
+      return { type: 'wait', ms: Math.round(ms), ...normalizeUntil(a, i) };
     }
     case 'focus_app': {
       if (!a.bundle_id) throw bad(`actions[${i}] focus_app needs bundle_id (see computer.js apps)`);
       return { type: 'focus_app', bundle_id: a.bundle_id };
     }
     default:
-      throw bad(`actions[${i}]: unsupported type "${t}" (screenshot|click|double_click|move|drag|scroll|keypress|type|wait|focus_app)`);
+      throw bad(`actions[${i}]: unsupported type "${t}"`);
   }
 }
 
@@ -92,7 +255,15 @@ export function buildBatchParams(p) {
   const actions = p.actions;
   if (!Array.isArray(actions) || actions.length === 0) throw bad('actions must be a non-empty array');
   if (actions.length > MAX_BATCH) throw bad(`at most ${MAX_BATCH} actions per call - split the batch`);
-  const out = { actions: actions.map(normalizeAction) };
+  const normalized = actions.map(normalizeAction);
+  for (let i = 0; i < normalized.length; i += 1) {
+    if (['background_click', 'background_double_click', 'background_move', 'background_drag', 'background_scroll', 'background_keypress', 'background_type'].includes(normalized[i].type)
+      && !normalized[i].bundle_id && !p.target_app) {
+      throw bad(`actions[${i}] ${normalized[i].type} needs bundle_id or target_app`);
+    }
+  }
+  const required = requiredWindowCapabilities(normalized);
+  const out = { actions: normalized, ...(required.length ? { required_capabilities: required } : {}) };
   if (p.target_app) out.target_app = String(p.target_app);
   if (p.task_hint) out.task_hint = String(p.task_hint);
   if (p.screenshot_after === false) out.screenshot_after = false;
@@ -131,7 +302,10 @@ export function saveScreenshot(shot, callId) {
   const ext = /jpe?g/i.test(shot.mime || '') ? 'jpg' : 'png';
   const safeId = String(callId || 'shot').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) || 'shot';
   const file = path.join(dir, `${Date.now()}-${safeId}.${ext}`);
-  fs.writeFileSync(file, Buffer.from(shot.b64, 'base64'), { mode: 0o600 });
+  if (typeof shot.b64 !== 'string') throw bad('screenshot payload is missing');
+  const bytes = Buffer.from(shot.b64, 'base64');
+  if (bytes.length > MAX_SCREENSHOT_BYTES) throw bad(`screenshot exceeds ${MAX_SCREENSHOT_BYTES} bytes`);
+  fs.writeFileSync(file, bytes, { mode: 0o600 });
   return file;
 }
 
@@ -145,10 +319,32 @@ export function interpretExecute(data, { save = saveScreenshot } = {}) {
   const status = body.status || (typeof body.error === 'string' ? body.error : null) || (statusCode === 200 ? 'ok' : 'error');
   const out = { ok: statusCode === 200 && status === 'ok', status_code: statusCode, status };
   if (body.executed !== undefined) out.executed = body.executed;
+  for (const key of ['capabilities', 'gateway_capabilities', 'client_state', 'execution', 'dispatch_state', 'delivery_summary', 'requires_observation', 'automatic_replay_allowed', 'retry_input']) {
+    if (body[key] !== undefined) out[key] = body[key];
+  }
   if (body.frontmost_app) out.frontmost_app = body.frontmost_app;
   if (body.error && typeof body.error === 'object') out.error = body.error;
   else if (body.message) out.error = { code: status, message: body.message };
   if (Array.isArray(body.apps)) out.apps = body.apps;
+  if (Array.isArray(body.windows)) out.windows = body.windows;
+  if (body.window_discovery && typeof body.window_discovery === 'object') out.window_discovery = body.window_discovery;
+  if (Array.isArray(body.elements)) out.elements = body.elements;
+  if (body.ax_snapshot && typeof body.ax_snapshot === 'object') out.ax_snapshot = body.ax_snapshot;
+  if (body.post_ax_snapshot && typeof body.post_ax_snapshot === 'object') out.post_ax_snapshot = body.post_ax_snapshot;
+  if (body.postcondition_error && typeof body.postcondition_error === 'object') out.postcondition_error = body.postcondition_error;
+  if (Array.isArray(body.action_results)) out.action_results = body.action_results;
+  if (Array.isArray(body.verifications)) out.verifications = body.verifications;
+  for (const key of ['app_handle', 'window_handle']) {
+    if (body[key] !== undefined) out[key] = body[key];
+  }
+  if (body.observation && typeof body.observation === 'object') {
+    const { screenshot, ...metadata } = body.observation;
+    out.observation = metadata;
+    if (screenshot?.b64) out.observation.screenshot = {
+      path: save(screenshot, body.call_id), width: screenshot.width, height: screenshot.height,
+      scale: screenshot.scale, mime: screenshot.mime || 'image/png',
+    };
+  }
   if (body.screenshot?.b64) {
     const s = body.screenshot;
     out.screenshot = {

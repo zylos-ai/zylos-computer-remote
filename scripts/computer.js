@@ -8,7 +8,11 @@
  *   computer.js screenshot [--device ID] [--app BUNDLE]
  *   computer.js act '<json>' [--device ID] [--app BUNDLE] [--no-screenshot]
  *        <json> = [actions...]  or  {"actions":[...], "target_app"?, "task_hint"?, "screenshot_after"?}
+ *   computer.js capabilities [--device ID]       negotiated action/transport capabilities
  *   computer.js apps [--device ID]               running apps + granted flag
+ *   computer.js files roots [--device ID]         locally authorized file roots
+ *   computer.js files list [PATH] --root ID [--device ID]
+ *   computer.js files pull PATH --root ID --output PATH [--device ID]
  *   computer.js unpair <device_id>
  *
  * Output is JSON on stdout. Screenshots are saved to a private temp file
@@ -21,6 +25,7 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dataDir } from '../src/lib/config.js';
 import { buildBatchParams, interpretExecute } from '../src/lib/actions.js';
+import { pullFile } from './file-pull.js';
 
 export const CALL_TIMEOUT_MS = 120_000;
 // The service gives up on the device at 120s; wait slightly longer so its
@@ -73,6 +78,8 @@ export function parseArgs(argv) {
     if (a === '--device' || a === '-d') opts.device = argv[++i];
     else if (a === '--app') opts.app = argv[++i];
     else if (a === '--name') opts.name = argv[++i];
+    else if (a === '--root') opts.root = argv[++i];
+    else if (a === '--output') opts.output = argv[++i];
     else if (a === '--hint') opts.hint = argv[++i];
     else if (a === '--no-screenshot') opts.noShot = true;
     else opts._.push(a);
@@ -107,7 +114,32 @@ const COMMANDS = {
     const { device, params } = actParams(o._[1], o); // validate before any network call
     return execute(device, 'computer.batch', params);
   },
+  capabilities: async (o) => execute(o.device, 'computer.capabilities', {}),
   apps: async (o) => execute(o.device, 'computer.list_apps', {}),
+  resume: async (o) => {
+    const intent = JSON.parse(o._[1] || 'null');
+    if (!intent || typeof intent !== 'object' || Array.isArray(intent)) throw new Error('resume requires a signed intent object');
+    return execute(o.device, 'computer.resume', { intent });
+  },
+  files: async (o) => {
+    const request = async params => {
+      const data = await call('POST', '/v1/files', { device: o.device, ...params });
+      if (data.status_code !== 200 || data.body?.status !== 'ok') throw Object.assign(new Error(data.body?.error?.message || 'File request failed'), { code: data.body?.error?.code || 'file_request_failed', status: data.status_code });
+      return data.body;
+    };
+    const op = o._[1];
+    if (op === 'roots') return request({ op });
+    if (!o.root) throw new Error('files list/pull requires --root ID');
+    if (op === 'list') return request({ op, root_id: o.root, relative_path: o._[2] || '' });
+    if (op !== 'pull' || !o._[2]) throw new Error('Use files roots, files list [PATH], or files pull PATH --root ID --output PATH');
+    let lastBytes = 0; let lastTime = 0;
+    return pullFile({ request, rootId: o.root, relativePath: o._[2], output: o.output, onProgress: ({ received, size }) => {
+      const now = Date.now();
+      if (received === size || received - lastBytes >= 1024 * 1024 || now - lastTime >= 1000) {
+        console.error(`File transfer: ${received}/${size} bytes`); lastBytes = received; lastTime = now;
+      }
+    } });
+  },
   unpair: async (o) => {
     const id = o._[1] || o.device;
     if (!id) throw Object.assign(new Error('unpair needs a device_id'), { status: 400 });

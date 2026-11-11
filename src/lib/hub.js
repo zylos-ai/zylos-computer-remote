@@ -5,6 +5,7 @@
 // action.request / action.result.
 
 import crypto from 'node:crypto';
+import { requiredWindowCapabilities } from './window-actions.js';
 
 export const CLOSE_REPLACED = 4000;
 export const CLOSE_UNPAIRED = 4001;
@@ -25,8 +26,10 @@ export class DeviceConn {
     this.connectedAt = Date.now();
     this.state = 'idle';
     this.permissions = {};
+    this.authorization = {};
     this.displays = [];
     this.clientVersion = '';
+    this.capabilities = [];
   }
 
   send(type, fields) {
@@ -106,28 +109,43 @@ export class Hub {
    * Sends action.request and waits for the matching action.result.
    * Resolves {result} | {error:'device_offline'|'device_timeout'}.
    */
-  dispatch(deviceId, req) {
+  dispatch(deviceId, req, messageType = 'action.request') {
     const conn = this.live(deviceId);
-    if (!conn) return Promise.resolve({ error: 'device_offline' });
+    if (!conn) return Promise.resolve({ error: 'device_offline', dispatch_state: 'not_sent' });
+    if (messageType === 'file.request' && !conn.capabilities.includes('file_transfer_v1')) return Promise.resolve({ error: 'capability_unavailable', dispatch_state: 'not_sent' });
+    if (messageType === 'action.request') {
+      const required = new Set([...requiredWindowCapabilities(req.actions || []), ...(req.required_capabilities || [])]);
+      const missing = [...required].filter(capability => !conn.capabilities.includes(capability));
+      if (missing.length) return Promise.resolve({ error: 'capability_unavailable', missing_capabilities: missing, dispatch_state: 'not_sent' });
+    }
     return new Promise((resolve) => {
+      let dispatchState = 'not_sent';
       const timer = setTimeout(() => {
         conn.pending.delete(req.call_id);
-        resolve({ error: 'device_timeout' });
+        resolve({ error: 'device_timeout', dispatch_state: dispatchState });
       }, this.cfg.callTimeoutMs);
-      conn.pending.set(req.call_id, (v) => {
+      const receive = (v) => {
         clearTimeout(timer);
         conn.pending.delete(req.call_id);
-        resolve(v.lost ? { error: 'device_offline', message: 'connection lost during call' } : { result: v.result });
-      });
-      if (!conn.send('action.request', req)) {
+        resolve(v.lost ? { error: 'device_offline', message: 'connection lost during call', dispatch_state: dispatchState } : { result: v.result });
+      };
+      receive.responseType = messageType === 'file.request' ? 'file.result' : 'action.result';
+      conn.pending.set(req.call_id, receive);
+      // A WebSocket send attempt cannot prove receipt or native delivery.
+      // Only a refusal before send is evidence of zero input delivery.
+      dispatchState = 'attempted';
+      try {
+        if (conn.send(messageType, req)) dispatchState = 'sent';
+        else { dispatchState = 'not_sent'; conn.pending.get(req.call_id)?.({ lost: true }); }
+      } catch {
         conn.pending.get(req.call_id)?.({ lost: true });
       }
     });
   }
 
-  deliver(conn, result) {
+  deliver(conn, result, responseType = 'action.result') {
     const resolve = conn.pending.get(result.call_id);
-    if (!resolve) return false;
+    if (!resolve || resolve.responseType !== responseType) return false;
     resolve({ result });
     return true;
   }
