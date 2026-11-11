@@ -9,6 +9,9 @@
 - Correlate calls, build, input ownership, delivery/cleanup and bounded ordered
   incidents without recording text, screenshots, titles or credentials. Preserve
   task progress on shared foreground-resource yields; never replay uncertain input.
+- Preserve explicit authorization waits and per-resource mutation/foreground
+  gates; carry allowlisted late native outcome metadata on subsequent reads
+  without publishing payloads or treating terminal replies as cleanup proof.
 - Include the deployed exact-window, file-transfer and signed-resume contracts.
   OS privacy/Keychain grants remain owner-local; no automatic permission grant,
   user Pause/Stop resume or gateway foreground fallback is introduced.

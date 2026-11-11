@@ -123,10 +123,20 @@ input may cause `foreground_resource_busy`, which yields the current action whil
 preserving task progress; do not fight the user's pointer or continue global keys.
 
 Read top-level `task_continuation.next_step`: `wait_for_user_resume` preserves a
-hard user Stop/Pause; `inspect_execution_outcome` allows read-only inspection of
+hard user Stop/Pause; `wait_for_authorization` defers protected/missing app or
+OS permission, secure-field, denied-grant and input-monitor failures. It forbids
+foreground escalation; foreground preparation is for app readiness, never an
+authorization bypass. `inspect_execution_outcome` allows read-only inspection of
 uncertain delivery/cleanup; `wait_for_target_release` defers conflicting app input;
 `rebind_then_observe`, `observe_then_replan` and `verify_effect_then_plan` request
 fresh evidence before any NEW action. None authorizes automatic input replay.
+Honor `current_resource_mutation_allowed:false`: a task may continue with safe
+reads or independent work while the current input resource remains blocked.
+`foreground_escalation:"forbidden"` overrides the preferred preparation ladder.
+Read `native_outcomes` on subsequent read-only results to inspect timed-out native
+requests: `awaiting_native` is pending; `terminal` is a received final reply;
+`helper_exited` does not prove cleanup. Inspect `mutation_blocked`, delivery and
+cleanup together. A terminal reply or idle status alone never authorizes replay.
 `foreground_context.before/after` and restoration status describe a possible
 agent-planned recovery, not an automatic restoration command. `preserve_user_choice`
 must not be overridden by restoring an old foreground.
@@ -252,6 +262,7 @@ may be executed through AX; observing pixels does not force synthetic input.
 | `paused` | Stop; wait for the owner. |
 | `stale_handle`, `stale_observation`, identity/geometry drift | Rebind or reobserve; verify prior effects and replan from new content. Keep task progress; do not replay old coordinates. |
 | `foreground_resource_busy`, `foreground_target_changed` | Yield the current foreground action. Observe/replan a new step or defer the shared resource; no blind input retry. |
+| `wait_for_authorization` / `waiting_for_authorization` | Wait for owner-local authorization or monitoring repair; no foreground/alternate-route bypass. |
 | `native_cleanup_pending` | Keep writes to that input resource blocked; inspect available state read-only. Idle is not cleanup proof. |
 | `permission_missing` | Report the exact missing grant; owner completes OS authorization locally. |
 | `device_offline` | Tell the owner once; do not poll in a loop. |

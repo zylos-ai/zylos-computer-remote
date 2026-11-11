@@ -24,6 +24,16 @@ Keep the task's completed effects independently from session-owned handles.
 Rebind/observe/verify/replan after a yield. The existing execution/recovery fields
 remain authoritative; never automatically replay partial/uncertain input.
 
+`task_continuation` is authoritative: `waiting_for_authorization` /
+`wait_for_authorization` blocks foreground escalation for missing/denied grants,
+secure fields and monitoring failures. `current_resource_mutation_allowed:false`
+keeps that write resource blocked even when read-only recovery is allowed.
+Subsequent read-only results can include bounded `native_outcomes`, keyed by
+`native_request_id`, with `awaiting_native|terminal|helper_exited` state,
+`mutation_blocked`, counts and cleanup evidence. A late reply or helper exit is
+not itself proof that cleanup succeeded. No input payload is returned by this
+outcome interface, and no outcome authorizes automatic write replay.
+
 A failed old-owner restoration permits a separately observed and identity-bound
 recovery plan when no user conflict is present. It does not permit fighting the
 user's new foreground selection. Record unresolved scene/action order, routes,

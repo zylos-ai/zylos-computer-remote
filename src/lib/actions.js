@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { WINDOW_ACTIONS, normalizeWindowAction, requiredWindowCapabilities } from './window-actions.js';
-import { interactionPolicy } from './diagnostics.js';
+import { interactionPolicy, safeNativeOutcomes } from './diagnostics.js';
 
 export const MAX_BATCH = 10;
 export const MAX_WAIT_MS = 5000;
@@ -325,6 +325,7 @@ export function interpretExecute(data, { save = saveScreenshot } = {}) {
   for (const key of ['call_id', 'session_id', 'diagnostics', 'recovery', 'incident', 'policy_contract', 'task_continuation', 'foreground_context', 'capabilities', 'gateway_capabilities', 'client_state', 'execution', 'dispatch_state', 'delivery_summary', 'requires_observation', 'automatic_replay_allowed', 'retry_input']) {
     if (body[key] !== undefined) out[key] = body[key];
   }
+  if (body.native_outcomes !== undefined) out.native_outcomes = safeNativeOutcomes(body.native_outcomes, { includeBundle: true });
   if (body.frontmost_app) out.frontmost_app = body.frontmost_app;
   if (body.error && typeof body.error === 'object') out.error = body.error;
   else if (body.message) out.error = { code: status, message: body.message };
