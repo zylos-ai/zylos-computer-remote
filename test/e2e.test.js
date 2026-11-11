@@ -63,6 +63,14 @@ describe('computer-remote e2e (JS simulated device)', () => {
     assert.deepEqual(d.permissions, { screen: true, ax: true });
     assert.equal(d.displays[0].scale, 2);
     assert.ok(Date.parse(d.last_seen_at) > Date.now() - 5000);
+
+    dev.send('status', {
+      state: 'idle', permissions: { screen: true, ax: true },
+      authorization: { revision: 4, grants_revision: 3, credential: 'ready', grants: { 'com.secret.App': 'always' }, secret: 'never expose' },
+    });
+    await sleep(50);
+    const sanitized = (await cli(svc, ['devices'])).json.devices[0].authorization;
+    assert.deepEqual(sanitized, { revision: 4, grants_revision: 3, credential: 'ready' });
   });
 
   test('server pings and the device stays online past offline_after when it pongs', async () => {
@@ -99,10 +107,14 @@ describe('computer-remote e2e (JS simulated device)', () => {
       { action: 'key', text: 'command+Return' },
       { action: 'scroll', coordinate: [10, 10], scroll_direction: 'up', scroll_amount: 2 },
       { action: 'wait', duration: 0.5 },
+      {
+        type: 'wait', ms: 0, bundle_id: 'com.apple.TextEdit', pid: 501, window_id: 'axw:501:0', poll_ms: 25,
+        until: { match: { role: 'AXTextArea' }, value_equals: 'ready' },
+      },
     ];
-    const r = await cli(svc, ['act', JSON.stringify(actions)]);
+    const r = await cli(svc, ['act', JSON.stringify(actions), '--allow-foreground']);
     assert.equal(r.code, 0, r.stderr);
-    assert.equal(r.json.executed, 5);
+    assert.equal(r.json.executed, 6);
     assert.equal(r.json.frontmost_app, 'com.apple.TextEdit');
     assert.ok(fs.existsSync(r.json.screenshot.path)); // screenshot_after defaults to true
     const req = dev.requests.at(-1);
@@ -112,6 +124,10 @@ describe('computer-remote e2e (JS simulated device)', () => {
       { type: 'keypress', keys: ['cmd', 'enter'] },
       { type: 'scroll', x: 10, y: 10, scroll_x: 0, scroll_y: -2 },
       { type: 'wait', ms: 500 },
+      {
+        type: 'wait', ms: 0, bundle_id: 'com.apple.TextEdit', pid: 501, window_id: 'axw:501:0', poll_ms: 50,
+        until: { match: { role: 'AXTextArea' }, value_equals: 'ready' },
+      },
     ]);
     assert.equal(req.screenshot_after, true);
     // Same agent session across calls.
@@ -147,7 +163,7 @@ describe('computer-remote e2e (JS simulated device)', () => {
     ];
     for (const [status, code, guidance] of cases) {
       dev.respond = (req) => ({ status, executed: 0, error: { code: 'x', message: `sim ${status}` }, frontmost_app: 'com.apple.finder' });
-      const r = await cli(svc, ['act', '[{"type":"click","x":1,"y":2}]']);
+      const r = await cli(svc, ['act', '[{"type":"click","x":1,"y":2}]', '--allow-foreground']);
       assert.equal(r.code, 2, status);
       assert.equal(r.json.ok, false);
       assert.equal(r.json.status, status);
@@ -284,6 +300,12 @@ describe('pairing limits', () => {
       const r = await cli(svc, ['screenshot']);
       assert.equal(r.code, 2);
       assert.deepEqual([r.json.status, r.json.status_code], ['device_timeout', 504]);
+      assert.equal(r.json.execution.delivery_state, 'unknown');
+      assert.equal(r.json.execution.events_posted, null);
+      assert.equal(r.json.automatic_replay_allowed, false);
+      assert.equal(r.json.requires_observation, true);
+      assert.equal(r.json.client_state, undefined);
+      assert.equal(dev.requests.length, 1);
       dev.close();
     } finally {
       await svc.stop();

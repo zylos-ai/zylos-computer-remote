@@ -104,7 +104,7 @@ describe('computer-remote e2e (cws-connect Go fake-device)', { skip }, () => {
   });
 
   test('click: the Go client receives the normalized action.request', async () => {
-    const r = await cli(svc, ['act', '[{"action":"left_click","coordinate":[640,360]}]']);
+    const r = await cli(svc, ['act', '[{"action":"left_click","coordinate":[640,360]}]', '--allow-foreground']);
     console.log(`# computer.js act click -> ${r.stdout.replace(/\s+/g, ' ')}`);
     assert.equal(r.code, 0, r.stderr);
     assert.deepEqual([r.json.ok, r.json.executed], [true, 1]);

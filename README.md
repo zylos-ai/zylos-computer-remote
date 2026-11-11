@@ -28,3 +28,22 @@ are limited to 10 per client IP and 50 overall per 10 min.
 See `SKILL.md` for agent usage. Tests: `npm test` (JS simulated device +
 cws-connect Go `cmd/fake-device`, built from `feat/computer-use-device-gateway`;
 the Go test is skipped when Go or the repo is unavailable).
+
+Normal CLI/API calls use `background_preferred`: exact-window background actions
+first. After a read-only readiness miss or confirmed zero delivery, the agent may
+briefly focus the target, bind/observe readiness, restore the prior foreground
+when the user has not changed their choice, then freshly observe and plan a NEW
+background step. Direct foreground completion remains available if that fails.
+This preparation never auto-grants OS permissions or credentials and never replays
+uncertain/partial input. Explicit `background_only`
+retains strict no-activation admission. Preferred policy is capability-negotiated;
+old clients are refused before dispatch. The gateway never retries uncertain
+writes. See `SKILL.md` for target identity, foreground-resource yield, recovery,
+incident reporting and actual-effect verification rules.
+
+This gateway source patch is version **0.1.1**, paired with desktop **0.1.3**.
+`background_preferred_policy_v1` is required for preferred calls; protocol support
+is not a blanket claim of per-app effect acceptance. Gateway 0.1.1 can be shipped
+as a compatibility source update with the desktop release; a separate GitHub
+Release is not required. OS privacy/Keychain grants stay owner-local, and user
+Pause/Stop is never automatically resumed.

@@ -1,0 +1,158 @@
+// Diagnostic logs deliberately select protocol metadata. Never log messages,
+// action payloads, titles, paths, screenshots, credentials or arbitrary strings.
+const uuid = value => typeof value === 'string' && /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i.test(value) ? value : null;
+const positive = value => Number.isSafeInteger(value) && value > 0 ? value : null;
+const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+const pick = (value, allowed) => allowed.includes(value) ? value : null;
+const MONITOR_REASONS = ['healthy', 'initialising', 'not_started', 'listen_access_unavailable', 'tap_create_failed', 'tap_disabled_timeout', 'tap_disabled_user_input', 'watcher_start_timeout', 'watch_request_failed', 'unknown'];
+const TAP_LOCATIONS = ['annotated_session', 'session', 'unknown'];
+const ACTIONS = ['get_app', 'get_window', 'observe_window', 'act_window', 'launch_app', 'screenshot', 'click', 'double_click', 'move', 'drag', 'scroll', 'keypress', 'type', 'paste', 'wait', 'focus_app', 'list_apps', 'list_windows', 'ax_click', 'ax_inspect', 'ax_snapshot', 'ax_action', 'ax_set_value', 'ax_type', 'background_click', 'background_double_click', 'background_move', 'background_drag', 'background_scroll', 'background_keypress', 'background_type'];
+const ERROR_CODES = ['user_takeover', 'user_takeover_after_delivery', 'background_monitor_unavailable', 'stale_handle', 'stale_observation', 'stale_target', 'cancelled', 'cancelled_after_delivery', 'paused', 'emergency_stop', 'permission_missing', 'app_blocked', 'app_not_granted', 'blocked_by_policy', 'denied_by_user', 'needs_app_grant', 'timeout', 'helper_timeout', 'device_timeout', 'device_offline', 'delivery_uncertain', 'background_focus_restore_failed', 'background_focus_unverified', 'background_action_not_supported', 'background_delivery_disabled', 'background_delivery_unavailable', 'bad_request', 'unsupported_action', 'rate_limited', 'busy', 'capture_failed', 'capture_geometry_mismatch', 'observation_timeout', 'ambiguous_target', 'identity_unavailable', 'inventory_failed', 'internal', 'foreground_disallowed', 'invalid_interaction_policy', 'capability_unavailable', 'not_sent', 'foreground_resource_busy', 'target_identity_required', 'foreground_target_changed', 'native_cleanup_pending', 'native_outcome_capacity'];
+export const safeId = uuid;
+export function safeVersion(value) { return typeof value === 'string' && /^\d{1,5}\.\d{1,5}\.\d{1,5}(?:[-+][a-zA-Z0-9.-]{1,32})?$/.test(value) ? value : null; }
+export function safeBuild(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const out = {};
+  if (typeof value.id === 'string' && /^\d{8}\.\d{6}Z$/.test(value.id)) out.id = value.id;
+  if (typeof value.commit === 'string' && /^[a-f0-9]{7,40}$/i.test(value.commit)) out.commit = value.commit;
+  return Object.keys(out).length ? out : null;
+}
+export function safeConflict(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return { kind: pick(value.kind, ['key', 'pointer']), scope: pick(value.scope, ['process', 'desktop']),
+    input_type: pick(value.input_type, ['key_down', 'modifier', 'pointer_down', 'pointer_move', 'pointer_drag', 'wheel', 'unknown']),
+    ownership: pick(value.ownership, ['known', 'unknown']),
+    reason: pick(value.reason, ['target_process_input', 'unknown_input_owner', 'missing_target_identity', 'foreground_input', 'foreground_resource_busy']),
+    target_pid: positive(value.target_pid), window_id: positive(value.window_id) };
+}
+export function actionKinds(actions) {
+  return (Array.isArray(actions) ? actions : []).slice(0, 10).map(action => ({
+    type: pick(action?.type, ACTIONS) || 'unknown',
+    ...(action?.type === 'act_window' ? { action: pick(action.action?.type, ['click', 'double_click', 'open', 'move', 'drag', 'scroll', 'press', 'type', 'paste', 'focus_field']) || 'unknown' } : {}),
+  }));
+}
+export function resultDiagnostic(result) {
+  const error = result?.error && typeof result.error === 'object' && !Array.isArray(result.error) ? result.error : {};
+  return { status: pick(result?.status, ['ok', 'error', 'paused', 'blocked_by_policy', 'denied_by_user', 'needs_app_grant']) || 'unknown',
+    error_code: error.code ? pick(error.code, ERROR_CODES) || 'unknown' : null,
+    executed: count(result?.executed), conflict: safeConflict(error.details?.conflict),
+    refusal_reason: pick(error.details?.refusal_reason,
+      ['native_pointer_noninterference_unproven', 'strict_background_pointer_capability_missing']),
+    // Native request-boundary evidence is separate from the asynchronously
+    // sampled JS watcher state below; neither is used to rewrite delivery.
+    native_input_monitor: safeNativeInputMonitor(error.details?.input_monitor),
+    diagnostics: safeCallContext(result?.diagnostics),
+    recovery: safeRecovery(result?.recovery), task_continuation: safeTaskContinuation(result?.task_continuation),
+    foreground_context: safeForegroundContext(result?.foreground_context), incident: safeIncident(result?.incident),
+    receipts: (Array.isArray(result?.action_results) ? result.action_results : []).slice(0, 10).map(value => {
+      const r = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
+      return {
+      type: pick(r?.type, ACTIONS) || 'unknown',
+      route: pick(r.route || r.transaction?.route, ['background', 'foreground', 'accessibility', 'existing_background_pointer', 'ax_press', 'ax_open', 'ax_show_menu', 'native_pointer', 'native_keyboard', 'ax_selected_text']),
+      mechanism: pick(r.mechanism, ['AXPress', 'AXOpen', 'AXShowMenu', 'AXSelectedText', 'AXMenuItem', 'SLEventPostToPid', 'CGEventPostToPid', 'NSRunningApplicationActivate', 'NSWorkspaceActivate']),
+      delivery_state: pick(r.execution?.delivery_state || r.delivery_state, ['not_sent', 'sent', 'partial', 'uncertain', 'partial_or_uncertain', 'unknown']),
+      events_posted: count(r.execution?.events_posted),
+      ax_actions_attempted: count(r.execution?.ax_actions_attempted ?? r.transaction?.ax_actions_attempted),
+      cleanup_completed: typeof r.execution?.cleanup?.completed === 'boolean' ? r.execution.cleanup.completed : null,
+      requires_observation: r.requires_observation === true,
+      continuation: safeContinuation(r.execution?.continuation),
+      };
+    }) };
+}
+export function safeNativeInputMonitor(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return { available: typeof value.available === 'boolean' ? value.available : null,
+    reason: pick(value.reason, MONITOR_REASONS), tap_location: pick(value.tap_location, TAP_LOCATIONS) };
+}
+export function safeCallContext(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const monitor = value.monitor && typeof value.monitor === 'object' && !Array.isArray(value.monitor)
+    ? value.monitor : value.takeover;
+  const available = monitor?.available ?? monitor?.monitor_available;
+  return { action_index: count(value.action_index ?? value.failed_action_index),
+    action_type: pick(value.action_type ?? value.failed_action_type, ACTIONS),
+    action_kind: pick(value.action_kind ?? value.failed_action_kind, ['click', 'double_click', 'open', 'move', 'drag', 'scroll', 'press', 'type', 'paste', 'focus_field']),
+    interaction_mode: pick(value.interaction_mode, ['foreground', 'background', 'observe']),
+    interaction_policy: pick(value.interaction_policy, ['background_only', 'background_preferred', 'foreground_allowed']),
+    conflict: safeConflict(value.conflict || value.takeover?.conflict),
+    targets: (Array.isArray(value.targets || value.takeover?.targets) ? (value.targets || value.takeover.targets) : [])
+      .slice(0, 10).map(target => ({ pid: positive(target?.pid), window_id: positive(target?.window_id) })),
+    observed_events: count(value.takeover?.observed_events), ignored_unrelated_events: count(value.takeover?.ignored_unrelated_events),
+    input_message_sampling: pick(value.takeover?.input_message_sampling, ['native_rate_limited']),
+    monitor_available: typeof available === 'boolean' ? available : null,
+    monitor_failure_reason: pick(monitor?.reason ?? monitor?.monitor_failure_reason, MONITOR_REASONS),
+    tap_location: pick(monitor?.tap_location, TAP_LOCATIONS),
+    unknown_owner_events: count(value.takeover?.unknown_owner_events) };
+}
+export function safeRecovery(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const flag = field => typeof value[field] === 'boolean' ? value[field] : null;
+  return { scope: pick(value.scope, ['read_only']), disposition: pick(value.disposition, ['rebind_then_observe', 'observe_again', 'use_background_window']),
+    automatic_replay_allowed: flag('automatic_replay_allowed'), foreground_activation_required: flag('foreground_activation_required'),
+    task_continuation_allowed: flag('task_continuation_allowed') };
+}
+export function diagnostic(log, event, fields) { log.info(`diagnostic ${JSON.stringify({ event, ...fields })}`); }
+export function interactionPolicy(value) {
+  if (value === undefined) return undefined;
+  if (!['background_only', 'background_preferred', 'foreground_allowed'].includes(value)) throw Object.assign(new Error('interaction_policy must be background_only|background_preferred|foreground_allowed'), { status: 400, code: 'invalid_interaction_policy' });
+  return value;
+}
+export function foregroundActions(actions) {
+  return actions.some(a => ['click', 'double_click', 'move', 'drag', 'scroll', 'keypress', 'focus_app'].includes(a?.type)
+    || a?.type === 'type' && a.delivery_mode === 'foreground');
+}
+
+export const STRICT_BACKGROUND_POINTER = 'strict_background_pointer_v1';
+// These intents may fall through an eligible AX lookup to finite native mouse
+// delivery. Older clients ignore the background policy, so require native
+// noninterference refusal support before any prefix of the batch is dispatched.
+export function needsStrictBackgroundPointer(actions, policy) {
+  return policy === 'background_only' && actions.some(action =>
+    ['background_click', 'background_double_click', 'background_drag'].includes(action?.type)
+    || action?.type === 'act_window' && ['click', 'double_click', 'drag', 'focus_field'].includes(action.action?.type));
+}
+
+// Preferred mode is a semantic contract, never a gateway-side retry policy.
+export const BACKGROUND_PREFERRED_POLICY = 'background_preferred_policy_v1';
+export function requiredPolicyCapabilities(policy) {
+  return policy === 'background_preferred' ? [BACKGROUND_PREFERRED_POLICY] : [];
+}
+export function safeContinuation(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return { disposition: pick(value.disposition, ['observe_then_replan', 'stop_and_report', 'wait_for_user', 'rebind_then_observe']),
+    task_continuation_allowed: typeof value.task_continuation_allowed === 'boolean' ? value.task_continuation_allowed : null,
+    automatic_replay_allowed: typeof value.automatic_replay_allowed === 'boolean' ? value.automatic_replay_allowed : null,
+    requires_fresh_observation: typeof value.requires_fresh_observation === 'boolean' ? value.requires_fresh_observation : null,
+    verify_previous_effect: typeof value.verify_previous_effect === 'boolean' ? value.verify_previous_effect : null };
+}
+export function safeIncident(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return { reason: pick(value.reason, ERROR_CODES),
+    next_step: pick(value.next_step, ['observe_then_replan', 'rebind_then_observe', 'wait_for_user', 'stop_and_report', 'choose_supported_route', 'wait_for_user_resume', 'inspect_execution_outcome', 'wait_for_target_release', 'verify_effect_then_plan']),
+    automatic_replay_allowed: typeof value.automatic_replay_allowed === 'boolean' ? value.automatic_replay_allowed : null,
+    action_sequence: (Array.isArray(value.action_sequence) ? value.action_sequence : []).slice(0, 10).map(step => ({
+      index: count(step?.index), type: pick(step?.type, ACTIONS),
+      action_kind: pick(step?.action_kind, ['click', 'double_click', 'open', 'move', 'drag', 'scroll', 'press', 'type', 'paste', 'focus_field']),
+      status: pick(step?.status, ['ok', 'error', 'paused', 'blocked_by_policy', 'not_sent', 'unknown', 'completed', 'failed', 'not_executed']),
+      error_code: pick(step?.error_code, ERROR_CODES),
+      route: pick(step?.route, ['background', 'foreground', 'accessibility', 'existing_background_pointer', 'ax_press', 'ax_open', 'ax_show_menu', 'native_pointer', 'native_keyboard', 'ax_selected_text']),
+      delivery_state: pick(step?.delivery_state, ['not_sent', 'sent', 'partial', 'uncertain', 'partial_or_uncertain', 'unknown']),
+      cleanup_completed: typeof step?.cleanup_completed === 'boolean' ? step.cleanup_completed : null,
+    })) };
+}
+
+export function safeTaskContinuation(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return { next_step: pick(value.next_step, ['wait_for_user_resume', 'inspect_execution_outcome',
+      'wait_for_target_release', 'observe_then_replan', 'rebind_then_observe', 'verify_effect_then_plan']),
+    task_continuation_allowed: typeof value.task_continuation_allowed === 'boolean' ? value.task_continuation_allowed : null,
+    automatic_replay_allowed: typeof value.automatic_replay_allowed === 'boolean' ? value.automatic_replay_allowed : null,
+    requires_fresh_observation: typeof value.requires_fresh_observation === 'boolean' ? value.requires_fresh_observation : null };
+}
+export function safeForegroundContext(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return { before: { pid: positive(value.before?.pid) }, after: { pid: positive(value.after?.pid) },
+    restoration: { status: pick(value.restoration?.status, ['not_needed', 'agent_recovery_available', 'preserve_user_choice', 'unverified']),
+      requires_fresh_observation: value.restoration?.requires_fresh_observation === true,
+      automatic: typeof value.restoration?.automatic === 'boolean' ? value.restoration.automatic : null } };
+}

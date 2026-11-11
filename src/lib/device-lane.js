@@ -11,12 +11,34 @@ import crypto from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { parseDevicePublicKey, verifyDeviceSignature, authMessage, unpairMessage, keyFingerprint } from './crypto.js';
 import { DeviceConn, CLOSE_UNAUTHORIZED, CLOSE_UNPAIRED, CLOSE_HEARTBEAT_TIMEOUT } from './hub.js';
+import { diagnostic, safeId, safeVersion, safeBuild, safeCallContext } from './diagnostics.js';
 
 const PATH_PAIR = '/device/v1/pair';
 const PATH_UNPAIR = '/device/v1/unpair';
 const PATH_WS = '/device/v1/ws';
 const MAX_FRAME = 16 << 20;
 const MAX_BODY = 64 << 10;
+
+export function safeAuthorization(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const out = {};
+  if (Number.isSafeInteger(value.revision) && value.revision >= 0) out.revision = value.revision;
+  if (Number.isSafeInteger(value.grants_revision) && value.grants_revision >= 0) out.grants_revision = value.grants_revision;
+  if (typeof value.credential === 'string' && ['unknown', 'checking', 'ready', 'missing', 'unreadable'].includes(value.credential)) {
+    out.credential = value.credential;
+  }
+  return out;
+}
+
+export function safePause(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const out = {};
+  if (Number.isSafeInteger(value.generation) && value.generation >= 0) out.generation = value.generation;
+  if (typeof value.epoch === 'string' && /^[A-Za-z0-9-]{1,128}$/.test(value.epoch)) out.epoch = value.epoch;
+  if (value.reason === null || ['local_pause', 'user_takeover', 'emergency_stop'].includes(value.reason)) out.reason = value.reason;
+  if (typeof value.emergency_stop === 'boolean') out.emergency_stop = value.emergency_stop;
+  return out;
+}
 
 export function sendJSON(res, status, body) {
   const b = JSON.stringify(body);
@@ -151,14 +173,25 @@ export function createDeviceLane({ cfg, store, codes, limiter, hub, log, now = D
         case 'ping': conn.send('pong'); break;
         case 'pong': break;
         case 'status':
+          if (m.client_build !== undefined) conn.clientBuild = safeBuild(m.client_build);
+          conn.pause = safePause(m.pause);
           if (typeof m.state === 'string') conn.state = m.state;
           if (m.permissions && typeof m.permissions === 'object') conn.permissions = m.permissions;
+          if (m.authorization && typeof m.authorization === 'object') conn.authorization = safeAuthorization(m.authorization);
+          break;
+        case 'file.result':
+          hub.deliver(conn, m, 'file.result');
           break;
         case 'action.result':
-          if (!hub.deliver(conn, m)) log.info(`ws: unmatched action.result device=${conn.deviceId} call=${String(m.call_id).slice(0, 64)}`);
+          if (!hub.deliver(conn, m)) diagnostic(log, 'unmatched_action_result', { device_id: safeId(conn.deviceId), call_id: safeId(m.call_id) });
           break;
         case 'session.event':
-          log.info(`ws: session event device=${conn.deviceId} session=${String(m.session_id).slice(0, 64)} event=${String(m.event).slice(0, 32)}`);
+          diagnostic(log, 'session_event', { device_id: safeId(conn.deviceId), session_id: safeId(m.session_id),
+            session_event: ['kill_switch', 'user_takeover', 'permission_lost', 'input_monitor_unavailable', 'foreground_yield'].includes(m.event) ? m.event : 'unknown',
+            call_id: safeId(m.call_id), pending_call_ids: hub.pendingCallIds(conn.deviceId, m.session_id),
+            reported_call_matches_pending: hub.pendingCallIds(conn.deviceId, m.session_id).includes(safeId(m.call_id)),
+            client_version: safeVersion(conn.clientVersion), client_build: conn.clientBuild || null,
+            context: safeCallContext(m) });
           if (['kill_switch', 'user_takeover', 'permission_lost'].includes(m.event)) hub.endSession(conn.deviceId, m.session_id, m.event, false);
           break;
         default: break;
@@ -177,17 +210,22 @@ export function createDeviceLane({ cfg, store, codes, limiter, hub, log, now = D
         return;
       }
       conn = new DeviceConn(ws, d.device_id);
+      conn.pause = safePause(m.pause);
       conn.lastSeen = t;
       conn.clientVersion = String(m.client_version || '').slice(0, 64);
+      conn.clientBuild = safeBuild(m.client_build);
+      conn.capabilities = Array.isArray(m.capabilities) ? m.capabilities.filter((x) => typeof x === 'string').slice(0, 128) : [];
       if (m.permissions && typeof m.permissions === 'object') conn.permissions = m.permissions;
+      if (m.authorization && typeof m.authorization === 'object') conn.authorization = safeAuthorization(m.authorization);
       if (Array.isArray(m.displays)) conn.displays = m.displays.slice(0, 8);
       hub.register(conn);
       store.touch(d.device_id, t, conn.clientVersion ? { client_version: conn.clientVersion } : {});
       conn.send('auth_ok', {
         heartbeat_s: Math.max(1, Math.round(cfg.heartbeatMs / 1000)),
         policy: { max_batch: cfg.maxBatch, call_timeout_s: Math.round(cfg.callTimeoutMs / 1000) },
+        capabilities: { screenshot_v1: { max_bytes: 12 << 20 }, transfer_v1: false, file_transfer_v1: { max_file_bytes: 100 * 1024 * 1024, chunk_bytes: 64 * 1024 } },
       });
-      log.info(`ws: device ${d.device_id} online (client ${conn.clientVersion || '?'})`);
+      diagnostic(log, 'device_online', { device_id: safeId(d.device_id), client_version: safeVersion(conn.clientVersion), client_build: conn.clientBuild });
       hbTimer = setInterval(() => {
         const n = now();
         if (n - conn.lastSeen > cfg.offlineAfterMs) {

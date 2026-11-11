@@ -1,6 +1,6 @@
 ---
 name: computer-remote
-version: 0.1.0
+version: 0.1.1
 description: >-
   Drive the owner's Mac directly: take screenshots, click, double-click, drag,
   scroll, type text, press shortcuts, switch apps and list running apps through
@@ -45,107 +45,251 @@ dependencies: []
 
 # Computer Remote — operate the owner's Mac
 
-The owner's Mac runs the **Coco Computer Use** menu-bar app, paired directly to
-this host (server URL `https://<host>/computer-remote`). You act through:
+Use the paired OpenMax Computer Use menu-bar client through `scripts/computer.js`.
+
+**Compatibility:** gateway 0.1.1 pairs with desktop 0.1.3 through the
+advertised action and policy capabilities. Inspect `devices` and `capabilities`; an installed
+version or successful dispatch does not establish live effect acceptance.
+An offline device can report a stale client version and omits live pause/permission
+fields. Do not infer that missing pause fields mean the device is unpaused.
 
 ```bash
 C=~/zylos/.claude/skills/computer-remote/scripts/computer.js
-node $C devices                      # paired Macs: online, state, last_seen_at
-node $C screenshot [--app BUNDLE]    # -> {"screenshot":{"path":...,"width":W,"height":H}}
-node $C act '<json actions>' [--app BUNDLE] [--no-screenshot] [--hint "short task"]
-node $C apps                         # running apps + granted flag (bundle ids)
-node $C pair-code                    # one-shot 8-char code, 10 min TTL
-node $C unpair <device_id>
+node $C devices
+node $C capabilities --device DEVICE_ID
+node $C apps --device DEVICE_ID
+node $C act '<json actions>' --device DEVICE_ID --no-screenshot
 ```
 
-`--device <id>` is needed only when several Macs are paired and more than one is online.
-Output is JSON. Exit 0 = ok, 2 = the Mac answered with a non-ok status (read
-`status` + `agent_instruction`), 1 = usage error or service unreachable.
-Each call waits at most 120 s.
+Use `--device` when selection is ambiguous. Output is JSON: exit 0 means the
+request completed, exit 2 means a non-ok device result, exit 1 means usage or
+transport failure. Inspect the result; success alone does not prove UI effect.
 
-## The loop: screenshot → act → screenshot
+## Background preferred: choose a route and keep the task moving
 
-1. `screenshot` and **look at the image** (Read the `screenshot.path` file).
-2. Decide 1–10 actions from what you actually see. Prefer small batches
-   (one click, or click+type+enter) so you can check the result.
-3. `act` — by default it returns a fresh screenshot taken after the batch;
-   Read it before the next step. Never chain actions on a screen you have not seen.
-4. Repeat until done, then verify the end state on a final screenshot.
+The default CLI and API policy is `interaction_policy:"background_preferred"`.
+Start with exact-window background actions. If a read-only readiness miss or a
+confirmed `not_sent` refusal shows that background access is not ready, first
+consider a brief foreground preparation, then return the target to background
+and plan a NEW background step. If preparation still cannot make the background
+route usable, you may select explicit foreground completion. `focus_app` supports
+both preparation and completion; it is not required before every background call.
+The gateway never retries an uncertain action or chooses foreground on your behalf.
+Preferred calls require the connected client's `background_preferred_policy_v1`
+capability; an older client is refused before dispatch, including after reconnect.
 
-## Actions (≤10 per call)
+Use `interaction_policy:"background_only"` when the task forbids activation. That
+opt-out retains strict native finite-pointer refusal and the
+`strict_background_pointer_v1` capability gate. `foreground_allowed` and the
+legacy `--allow-foreground` CLI flag remain explicit compatibility policies;
+normal preferred tasks do not need the flag to choose foreground.
 
-Wire names or Claude computer-tool names both work:
+The preferred escalation ladder is:
 
-| action | fields |
+1. Try read-only/background access and inspect the exact refusal/effect. Continue
+   this ladder only after a read-only miss or confirmed zero delivery, never an
+   uncertain/partial input or attempted AX mutation error.
+2. Record the current foreground app and, where available, its exact process
+   birth and window identity. This records a possible restoration target; it does
+   not grant access to protected apps or OS authorization dialogs.
+3. Explicitly focus the target app, then bind and observe it afresh. Check whether
+   controls, capture, app readiness or the focused receiver became available.
+   “Prepare access” means application readiness/focus, not granting Screen
+   Recording, Accessibility, TCC, Keychain access or entering credentials.
+4. If the user has not changed their foreground choice and no input conflict is
+   present, plan a separate restoration of the recorded original app/window.
+   `focus_app` activates an app; it does not guarantee restoration of a particular
+   window. Verify the original foreground/window state and record any mismatch.
+5. Obtain a fresh observation of the target now in background, inspect readiness
+   again and plan a NEW supported background action. Do not reuse the observation
+   from foreground preparation or replay the consumed/refused action.
+6. Only if background completion remains unavailable, plan direct foreground
+   completion under the same target/ownership checks. If all appropriate routes
+   fail, record the scene and ordered actions and report the remaining blocker.
+
+Each activation, observation, restoration and input is a separate call. No
+compound “prepare-and-retry” operation or gateway-side automatic retry is implied.
+See the [foreground preparation example](references/window-operations.md#brief-foreground-preparation-then-return-to-background)
+for the separate-call sequence. User Pause/Stop, protected permissions and
+uncertain native cleanup override this ladder.
+
+For foreground actions, identify the target app explicitly with `target_app`
+(and `focus_app.bundle_id` for activation), inspect its current window/receiver,
+then use fresh desktop observation coordinates. A screen point alone is not a
+proven target identity. Do not batch blind activation plus stale-coordinate input.
+Unrelated input can coexist with background delivery. Same-app or unknown-owner
+input yields. Foreground pointer/keyboard resources are shared: unrelated user
+input may cause `foreground_resource_busy`, which yields the current action while
+preserving task progress; do not fight the user's pointer or continue global keys.
+
+Read top-level `task_continuation.next_step`: `wait_for_user_resume` preserves a
+hard user Stop/Pause; `inspect_execution_outcome` allows read-only inspection of
+uncertain delivery/cleanup; `wait_for_target_release` defers conflicting app input;
+`rebind_then_observe`, `observe_then_replan` and `verify_effect_then_plan` request
+fresh evidence before any NEW action. None authorizes automatic input replay.
+`foreground_context.before/after` and restoration status describe a possible
+agent-planned recovery, not an automatic restoration command. `preserve_user_choice`
+must not be overridden by restoring an old foreground.
+
+Keep task progress outside the device session. On a stale handle or takeover,
+rebind and observe read-only, verify the previous effect, and plan a NEW step under
+the returned recovery/continuation contract. Do not abandon the whole task merely
+because one call yielded. Never replay the old batch suffix or uncertain writes.
+If native restoration did not restore the old foreground, inspect the current
+owner and exact original app/window identity. You may plan a separate foreground
+restoration attempt when it is still relevant, authorized and free of current
+user conflict. Respect the user's new foreground choice; do not repeatedly restore
+against live input. Failed restoration is evidence to replan, not task success.
+
+If observation or action fails, inspect fresh evidence and choose an available,
+semantically appropriate route. AXOpen and physical double-click are distinct
+intents. Attempted AX errors/partial delivery do not authorize native replay.
+Exhausted routes, unresolved effects or persistent conflict produce a bounded
+incident report with the scene, action order, selected routes, error/delivery and
+cleanup states. Client/gateway diagnostic logs retain allowlisted metadata, not
+text, titles, screenshots, credentials or action payloads. `incident.action_sequence`
+contains at most ten action descriptors. Add private scene evidence only within
+the user's authorized reporting destination; do not forward unrelated content.
+
+`capabilities` reports protocol support and `policy_contract`, not per-app live
+acceptance. Confirm actual task effects after each action. Log records correlate
+call/session IDs, UTC start/end/duration and advertised client build. Unknown
+ownership/cleanup remains unknown; neither an `ok` dispatch nor idle status proves
+successful effects or completed native cleanup.
+
+## Default: bind → observe → act → observe
+
+Use exact-window operations for normal app work. Read
+[window-operations](references/window-operations.md) for fields, coordinate
+mapping, route behavior and explicit compatibility interfaces.
+
+1. Bind with `get_window` using an app bundle ID. If several windows are returned,
+   select the intended fresh PID/window ID explicitly. `get_app` is optional.
+2. Call `observe_window` with the returned handle. Inspect its screenshot and AX
+   data. Require `visual_actionable:true`, a non-null `observation_id`, and the
+   matching capture frame before selecting coordinates.
+3. Convert image pixels with that observation's `image_to_window`; pass window
+   points to one `act_window`. Do not use desktop screenshot coordinates here.
+4. Observe again and verify the task result before the next mutation. Each
+   observation expires after 30 seconds, is superseded by a newer observation,
+   and is consumed before native delivery, including refused/uncertain outcomes.
+   Never replay a consumed action or manufacture fresh authority for old pixels.
+
+The following are separate calls; replace placeholders only with values returned
+by the preceding call. The example point `120,80` illustrates the JSON shape;
+replace it with the point mapped from the fresh observation. These examples do
+not launch or focus the target app.
+
+```bash
+node $C act '[{"type":"get_window","bundle_id":"com.apple.TextEdit"}]' --device DEVICE_ID --no-screenshot
+node $C act '[{"type":"observe_window","handle":"RETURNED_HANDLE"}]' --device DEVICE_ID --no-screenshot
+node $C act '[{"type":"act_window","handle":"RETURNED_HANDLE","observation_id":"FRESH_OBSERVATION_ID","action":{"type":"click","x":120,"y":80}}]' --device DEVICE_ID --no-screenshot
+```
+
+`--no-screenshot` suppresses the optional whole-desktop post-batch capture;
+`observe_window` still returns its own exact-window observation screenshot.
+Do not send a sequence of input actions on one observation. Use a fresh
+observation for each `act_window`.
+
+## Bound actions and routing
+
+| `act_window.action.type` | Fields | Negotiated behavior |
+|---|---|---|
+| `click` | `x,y,button?` | Left tries eligible AXPress first; right tries advertised AXShowMenu on eligible controls. Only a read-only miss can select native input. Middle uses native input. |
+| `double_click` | `x,y,button?` | Physical double-click semantics; do not substitute semantic open. |
+| `open` | `x,y` | Explicit semantic intent; requires eligible advertised AXOpen. Refuse if unavailable; never guess a double-click. Requires `background_window_open`. |
+| `move` | `x,y` | Targeted native pointer event; do not promise true hover or a moved hardware cursor. |
+| `drag` | `x,y,to_x,to_y,button?` | Targeted native press/drag/release. |
+| `scroll` | `x,y,delta_x?,delta_y?` | Targeted native wheel events; at least one delta must be nonzero. No general AX reveal/scroll adaptation is promised. |
+| `press` | `key` | E.g. `enter` or `cmd+a`; guarded keyboard route, with supported menu equivalents using AX. |
+| `type` | `text` | Insert into the proven focused text receiver: read-only AXSelectedText preparation first where eligible, otherwise native Unicode keys only before any mutation attempt. Terminal grids skip the AX insertion route. |
+| `paste` | `text` | Explicit plain-text clipboard transaction. Never choose it as an automatic text-input fallback. |
+
+The schema also names `focus_field`, but the normal candidate does not compile
+or advertise its experimental capability. Do not call it unless a separately
+authorized build explicitly advertises `background_window_focus_field`.
+
+Popup/combo/menu-button controls, existing menu contents, dialogs and secure
+fields are not made generally clickable by the AX-first route. If the runtime
+refuses them, stop and report the unsupported intent. A screenshot coordinate
+may be executed through AX; observing pixels does not force synthetic input.
+
+## Receipts, refusal and user control
+
+- Inspect `mechanism`, `transaction.route`, compatibility stage diagnostics and
+  refusal/nonselection explanations when present. Do not invent a universal
+  route-reason field or infer the route merely from the requested operation.
+- Count AX attempts separately from `events_posted`. AXPress/AXOpen/AXShowMenu or
+  AXSelectedText can mutate with **zero native events**. `executed:0` can also
+  accompany a partial native delivery; it is a batch count, not proof of no input.
+- Treat AX action errors, `delivery_uncertain`, partial delivery and unclassified
+  cleanup failure as terminal. Never replay an uncertain action through native
+  input, clipboard, foreground/HID or another API.
+- Handle only an explicit `execution.continuation` with
+  `disposition:"observe_then_replan"` and `task_continuation_allowed:true` as a
+  normal user foreground change. Confirm the call is still `ok`, unpaused and
+  not stopped. The old-owner restoration may remain false; it is not an OS grant
+  loss. Observe the bound window afresh, verify the previous action's actual
+  effect, then plan the next NEW step without asking the user to say “continue”.
+  Do not resubmit the old batch suffix or replay the preceding action. Retain all
+  normal identity, grant, Stop and target-conflict checks. Missing/negative hints
+  retain terminal cleanup handling; a later Stop or failure overrides the hint.
+- Preserve exact process/window identity, geometry, current app grants, Stop,
+  keyboard receiver and foreground-window protections. Keep same-PID input
+  serialized; separate windows of one app still share input resources.
+- Stop mutations on `paused`, emergency Stop, denied grants or policy blocks. A takeover yields the conflicting work; use only the allowed read-only recovery before choosing a fresh plan.
+  Never auto-Resume, change OS privacy settings, operate Keychain authorization,
+  type credentials, or bypass a protected-app refusal. Ask the owner to complete
+  protected local authorization and wait for fresh readiness.
+- Independent unrelated activity may be admitted by the runtime's ownership
+  checks. Honor an actual conflict result; do not weaken guards to continue.
+
+| Result | Response |
 |---|---|
-| `screenshot` | — |
-| `click` / `left_click` / `right_click` / `middle_click` | `x,y` or `coordinate:[x,y]`, `button` |
-| `double_click` | `x,y` |
-| `move` / `mouse_move` | `x,y` |
-| `drag` | `path:[{x,y},{x,y},…]`  (or `left_click_drag` + `start_coordinate` + `coordinate`) |
-| `scroll` | `x,y` + `scroll_direction: up|down|left|right`, `scroll_amount` (notches) — or `scroll_x/scroll_y` |
-| `keypress` / `key` | `keys:["cmd","s"]` or `text:"cmd+s"` (cmd, ctrl, alt/option, shift, enter, esc, tab, arrows…) |
-| `type` | `text` (types into the focused field) |
-| `wait` | `ms` 0–5000 (or `duration` seconds) |
-| `focus_app` | `bundle_id` (from `apps`) — the owner is asked to confirm app switches |
+| `ok` | Verify actual UI effect with a fresh observation. |
+| `needs_app_grant` | Tell the owner and wait; after approval bind/observe afresh. |
+| `denied_by_user`, `blocked_by_policy` | Stop. Do not switch routes to evade the refusal. |
+| `paused` | Stop; wait for the owner. |
+| `stale_handle`, `stale_observation`, identity/geometry drift | Rebind or reobserve; verify prior effects and replan from new content. Keep task progress; do not replay old coordinates. |
+| `foreground_resource_busy`, `foreground_target_changed` | Yield the current foreground action. Observe/replan a new step or defer the shared resource; no blind input retry. |
+| `native_cleanup_pending` | Keep writes to that input resource blocked; inspect available state read-only. Idle is not cleanup proof. |
+| `permission_missing` | Report the exact missing grant; owner completes OS authorization locally. |
+| `device_offline` | Tell the owner once; do not poll in a loop. |
+| `device_timeout`, `helper_timeout` | Preserve partial/unknown delivery and cleanup. Inspect read-only, never replay the write. Record the ordered incident if unresolved. |
+| `rate_limited` | Wait and obtain fresh observations before further input. |
 
-Example: `node $C act '[{"action":"left_click","coordinate":[412,220]},{"type":"type","text":"hello"},{"type":"key","text":"enter"}]'`
+## Explicit compatibility interfaces
 
-## Coordinate rules
+Foreground desktop actions, AX-only operations and legacy exact-target
+`background_*` operations remain available for agent-selected, task-appropriate routes under preferred policy.
+They are not all automatically converted into the bound-window workflow.
+Read [window-operations](references/window-operations.md#explicit-interfaces)
+before using them. After a known zero-delivery unsupported refusal you may plan a fresh, appropriate foreground step. An uncertain/partial action never authorizes repeating the input via another interface.
 
-- Coordinates are **pixels of the latest screenshot** (its `width`×`height`,
-  long edge ≤ 1440). The Mac converts them using the screenshot's `scale`.
-  Do not multiply by `scale` yourself and do not reuse coordinates from an
-  older screenshot after the screen changed.
-- Main display only. Windows of apps the owner has not granted appear blank —
-  if what you need is blank, check `apps` and ask the owner to allow that app.
-- Click the centre of controls; for text fields click first, then `type`.
+## File transfer
 
-## Results and error handling
+When the owner asks for a file downloaded on the client host, check the current
+`file_transfer_v1` capability and read [file-transfer](references/file-transfer.md).
+The owner grants directories once in local client settings; the agent then uses
+`files roots`, `files list` and `files pull` without asking them to select each
+file. Screen/app grants do not grant file access. Stop on missing/revoked access,
+Pause or transfer failure; do not bypass through direct filesystem access.
 
-| status | what to do |
-|---|---|
-| `ok` | continue the loop |
-| `needs_app_grant` | the owner was just asked on the Mac to allow the app. Tell them, wait for their go-ahead, retry once |
-| `denied_by_user` | the owner refused. Don't retry; ask how to proceed |
-| `blocked_by_policy` | Terminal, Keychain, System Settings, password managers, this app, password fields are always blocked. Choose another approach; never try to work around it |
-| `paused` | owner paused / hit ⌘⎋ emergency stop / call budget exhausted. Stop and wait for the owner |
-| `error` | read `error.code` (`permission_missing` → owner must grant Screen Recording / Accessibility; `busy`, `unsupported_action`, `bad_request`…). Take a fresh screenshot and re-plan |
-| `device_offline` | Mac app closed / asleep / no network. Tell the owner once; don't poll in a loop |
-| `device_timeout` | no answer in 120 s (a confirmation dialog may be open). One fresh screenshot; if it times out again, ask the owner |
-| `rate_limited` | >60 actions/min. Wait ~60 s, use larger steps |
-| `no_device` / `needs_selection` | nothing paired → offer `pair-code`; several → ask which Mac, pass `--device` |
+## Pairing and data safety
 
-`executed` tells how many actions ran before a failure; the remaining ones did not.
+```bash
+node $C pair-code --name "Owner Mac"
+```
 
-## Safety rules
-
-- Act only for the owner and only on what they asked. Before anything
-  irreversible or outward-facing (sending a message, posting, paying,
-  deleting, submitting a form, changing account settings) get the owner's
-  explicit confirmation in chat unless they already asked for exactly that.
-  The Mac also asks for Send/Pay/Delete clicks — that is not a substitute.
-- Never type passwords, 2FA codes, card numbers or other secrets, and never
-  read them back out of screenshots into chat. Screenshots may contain private
-  data: don't forward them to other channels, and don't describe more than the
-  task needs. Screenshot files are temp files (0600, auto-pruned after 30 min).
-- If the owner moves the mouse, pauses, or hits the emergency stop, stop.
-- Pairing codes are credentials: send them only to the owner over a private
-  channel. Unpair Macs the owner no longer uses.
-
-## Pairing a Mac
-
-1. `node $C pair-code` → 8-character code (one-shot, 10 min).
-2. Owner, in the Coco Computer Use menu: Server URL `https://<host>/computer-remote`,
-   the code, **Pair this Mac**; then grant Screen Recording + Accessibility
-   (relaunch the app after granting Screen Recording).
-3. `node $C devices` → `online: true`.
+Send the one-shot pairing code only to the owner privately. Let the owner enter
+the server URL and code in the local client and grant Screen Recording and
+Accessibility. Verify current device readiness afterward. Treat screenshots as
+private temporary content; do not forward unrelated app content or secrets.
+Sending messages, submitting forms, deleting, paying or changing accounts still
+requires the owner's specific instruction. Do not unpair without authorization.
 
 ## Service
 
-- Device lane `127.0.0.1:3804` (public via Caddy `/computer-remote/*`), agent lane
-  `127.0.0.1:3805` (loopback only, needs `agent.token`). Env overrides:
-  `COMPUTER_REMOTE_DEVICE_PORT`, `COMPUTER_REMOTE_AGENT_PORT`, `COMPUTER_REMOTE_DATA_DIR`.
-- Data: `~/zylos/components/computer-remote/` — `devices.json` (paired devices:
-  id, public key, name, created, last seen; 0600), `agent.token` (0600).
-- Logs: `~/zylos/components/computer-remote/logs/` (metadata only; screenshots and typed text are never logged).
+Keep the existing component lifecycle and routes in the frontmatter. Only the
+device lane is public; the agent lane is loopback-only and authenticated. Do not
+print the agent token or change service exposure to make a request succeed.

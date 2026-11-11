@@ -1,0 +1,112 @@
+// Shared window action contract. Keep this self-contained module byte-identical
+// in the desktop client, local gateway and OpenMax CLI; no action aliases here.
+export const WINDOW_ACTION_CONTRACT = 'window_actions_v1';
+export const DEVICE_CAPABILITY_ENFORCEMENT = 'device_capability_enforcement_v1';
+export const WINDOW_ACTION_SCHEMA = Object.freeze({
+  click: ['x','y','button'], double_click: ['x','y','button'], open: ['x','y'],
+  focus_field: ['x','y'], move: ['x','y'], drag: ['x','y','to_x','to_y','button'],
+  scroll: ['x','y','delta_x','delta_y'], press: ['key'], type: ['text'], paste: ['text'],
+});
+const bad = (message) => Object.assign(new Error(message), { status: 400 });
+const object = (v) => v && typeof v === 'object' && !Array.isArray(v);
+function fields(a, allowed) {
+  for (const k of Object.keys(a)) if (!allowed.includes(k)) throw bad('Unsupported window operation field: ' + k);
+}
+function token(v, name) {
+  if (typeof v !== 'string' || !v || v.length > 256) throw bad(name + ' must be a non-empty string of at most 256 characters');
+  return v;
+}
+function positive(v, name) {
+  if (!Number.isInteger(v) || v <= 0) throw bad(name + ' must be a positive integer');
+  return v;
+}
+function finite(v, name) {
+  if (!Number.isFinite(v) || Math.abs(v) > 1e7) throw bad(name + ' must be finite and bounded');
+  return v;
+}
+export const WINDOW_ACTIONS = new Set(['get_app', 'get_window', 'observe_window', 'act_window', 'launch_app']);
+export function normalizeWindowAction(a) {
+  if (!object(a)) throw bad('Window operation must be an object');
+  switch (a.type) {
+    case 'get_app':
+    case 'launch_app':
+      fields(a, a.type === 'launch_app' ? ['type', 'bundle_id', 'activate'] : ['type', 'bundle_id']);
+      if (a.type === 'launch_app' && a.activate !== false) throw bad('launch_app requires activate:false');
+      return { type: a.type, bundle_id: token(a.bundle_id, 'bundle_id'), ...(a.type === 'launch_app' ? { activate: false } : {}) };
+    case 'get_window':
+      fields(a, ['type', 'bundle_id', 'app_handle', 'pid', 'window_id']);
+      if ((a.bundle_id !== undefined) === (a.app_handle !== undefined)) throw bad('get_window requires exactly one of bundle_id or app_handle');
+      return { type: a.type, ...(a.app_handle !== undefined ? { app_handle: token(a.app_handle, 'app_handle') } : { bundle_id: token(a.bundle_id, 'bundle_id') }),
+        ...(a.pid !== undefined ? { pid: positive(a.pid, 'pid') } : {}),
+        ...(a.window_id !== undefined ? { window_id: positive(a.window_id, 'window_id') } : {}) };
+    case 'observe_window':
+      fields(a, ['type', 'handle']);
+      return { type: a.type, handle: token(a.handle, 'handle') };
+    case 'act_window': {
+      fields(a, ['type', 'handle', 'observation_id', 'action']);
+      const op = a.action;
+      if (!object(op)) throw bad('act_window requires an action object');
+      const type = op.type;
+      let out;
+      if (['click', 'double_click', 'open', 'focus_field', 'move', 'drag', 'scroll'].includes(type)) {
+        fields(op, ['type', ...WINDOW_ACTION_SCHEMA[type]]);
+        out = { type, x: finite(op.x, 'x'), y: finite(op.y, 'y') };
+        if (out.x < 0 || out.y < 0) throw bad('Window coordinates must be non-negative');
+        if (op.button !== undefined) {
+          if (!['left', 'right', 'middle'].includes(op.button)) throw bad('button must be left|right|middle');
+          out.button = op.button;
+        }
+        if (type === 'drag') {
+          out.to_x = finite(op.to_x, 'to_x'); out.to_y = finite(op.to_y, 'to_y');
+          if (out.to_x < 0 || out.to_y < 0) throw bad('Window coordinates must be non-negative');
+        }
+        if (type === 'scroll') {
+          out.delta_x = finite(op.delta_x ?? 0, 'delta_x'); out.delta_y = finite(op.delta_y ?? 0, 'delta_y');
+          if (!out.delta_x && !out.delta_y) throw bad('scroll requires non-zero delta');
+        }
+      } else if (type === 'press') {
+        fields(op, ['type', 'key']);
+        out = { type, key: token(op.key, 'key') };
+        if (out.key.length > 128) throw bad('key must be at most 128 characters');
+      } else if (type === 'type' || type === 'paste') {
+        fields(op, ['type', 'text']);
+        if (typeof op.text !== 'string' || !op.text || op.text.length > 100000) throw bad('text must contain 1..100000 characters');
+        out = { type, text: op.text };
+      } else throw bad('Unsupported window action: ' + type);
+      return { type: a.type, handle: token(a.handle, 'handle'), observation_id: token(a.observation_id, 'observation_id'), action: out };
+    }
+    default: throw bad('Unsupported window operation: ' + a.type);
+  }
+}
+
+
+// These capabilities describe transport support, not whether a particular app
+// accepts background input. Runtime target checks and explicit refusals still apply.
+export function requiredWindowCapabilities(actions) {
+  const required = new Set();
+  for (const action of actions) {
+    if (!WINDOW_ACTIONS.has(action?.type)) continue;
+    const a = normalizeWindowAction(action);
+    if (a.type === 'act_window') required.add(WINDOW_ACTION_CONTRACT);
+    if (a.type === 'get_app' || a.type === 'get_window') required.add('app_window_handles_v1');
+    else if (a.type === 'observe_window') required.add('window_observation_v1');
+    else if (a.type === 'launch_app') required.add('inactive_launch_v1');
+    else {
+      required.add('app_window_handles_v1');
+      required.add('window_observation_v1');
+      required.add({ click: 'background_window_click', double_click: 'background_window_click', open: 'background_window_open',
+        focus_field: 'background_window_focus_field', move: 'background_window_pointer', drag: 'background_window_pointer',
+        scroll: 'background_window_scroll', press: 'background_window_key',
+        type: 'background_window_type_text', paste: 'background_window_paste_plain_text' }[a.action.type]);
+    }
+  }
+  return [...required];
+}
+export function missingWindowCapabilities(actions, capabilities) {
+  const available = new Set(Array.isArray(capabilities) ? capabilities : []);
+  return requiredWindowCapabilities(actions).filter(capability => !available.has(capability));
+}
+
+export function hasWindowMutation(actions) {
+  return actions.some(action => ['act_window', 'launch_app'].includes(action?.type));
+}

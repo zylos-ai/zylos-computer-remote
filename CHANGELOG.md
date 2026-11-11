@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.1] - 2026-11-12
+
+- Pair with OpenMax Computer Use desktop 0.1.3: background-first agent planning
+  with explicit foreground preparation/completion, safe task continuation and
+  foreground recovery context. Preferred calls require the new client policy
+  capability; strict background-only and legacy explicit policies remain.
+- Correlate calls, build, input ownership, delivery/cleanup and bounded ordered
+  incidents without recording text, screenshots, titles or credentials. Preserve
+  task progress on shared foreground-resource yields; never replay uncertain input.
+- Include the deployed exact-window, file-transfer and signed-resume contracts.
+  OS privacy/Keychain grants remain owner-local; no automatic permission grant,
+  user Pause/Stop resume or gateway foreground fallback is introduced.
+
 ## [0.1.0] - 2026-11-01
 
 - Initial release: direct device gateway for the Coco Computer Use Mac client

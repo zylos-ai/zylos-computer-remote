@@ -15,12 +15,38 @@ import http from 'node:http';
 import crypto from 'node:crypto';
 import { sendJSON, readJSON } from './device-lane.js';
 import { CLOSE_UNPAIRED } from './hub.js';
+import { WINDOW_ACTIONS, normalizeWindowAction, requiredWindowCapabilities, DEVICE_CAPABILITY_ENFORCEMENT } from './window-actions.js';
+import { resumePrincipal } from './resume-intent.js';
+import { createFileRequests } from './file-transfer.js';
+import { diagnostic, safeId, safeVersion, actionKinds, resultDiagnostic, interactionPolicy, foregroundActions, needsStrictBackgroundPointer, STRICT_BACKGROUND_POINTER, requiredPolicyCapabilities, BACKGROUND_PREFERRED_POLICY } from './diagnostics.js';
 
 const MAX_BODY = 1 << 20;
 const PROXY_HEADERS = ['forwarded', 'x-real-ip', 'cf-connecting-ip', 'true-client-ip', 'via'];
 
-export const ACTION_TYPES = new Set(['screenshot', 'click', 'double_click', 'move', 'drag', 'scroll', 'keypress', 'type', 'wait', 'focus_app', 'list_apps']);
+export const ACTION_TYPES = new Set(['screenshot', 'click', 'double_click', 'move', 'drag', 'scroll', 'keypress', 'type', 'wait', 'focus_app', 'list_apps', 'list_windows', 'ax_click', 'ax_inspect', 'ax_snapshot', 'ax_action', 'ax_set_value', 'ax_type', 'background_click', 'background_double_click', 'background_move', 'background_drag', 'background_scroll', 'background_keypress', 'background_type']);
 export const MAX_WAIT_MS = 5000;
+for (const type of WINDOW_ACTIONS) ACTION_TYPES.add(type);
+const EXPECT_FIELDS = new Set([
+  'role', 'subrole', 'title', 'label', 'bundle_id', 'pid', 'window_id', 'cg_window_id',
+  'enabled', 'focused', 'selected', 'expanded', 'checked',
+  'title_contains', 'label_contains', 'numeric_value', 'numeric_value_not',
+]);
+
+function validateExpectation(expect, i) {
+  if (!expect || typeof expect !== 'object' || Array.isArray(expect)) return `actions[${i}].expect must be an object`;
+  if (!expect.match || typeof expect.match !== 'object' || Array.isArray(expect.match)) return `actions[${i}].expect.match must be an object`;
+  const entries = Object.entries(expect.match);
+  if (entries.length < 1 || entries.length > 8) return `actions[${i}].expect.match needs 1..8 fields`;
+  for (const [key, value] of entries) {
+    if (!EXPECT_FIELDS.has(key) || !['string', 'number', 'boolean'].includes(typeof value)) return `actions[${i}].expect.match has unsupported field ${key}`;
+    if (key.endsWith('_contains') && (typeof value !== 'string' || !value)) return `actions[${i}].expect.match.${key} must be a non-empty string`;
+  }
+  if (expect.exists !== undefined && typeof expect.exists !== 'boolean') return `actions[${i}].expect.exists must be boolean`;
+  if (expect.value_equals !== undefined && typeof expect.value_equals !== 'string') return `actions[${i}].expect.value_equals must be a string`;
+  if (expect.timeout_ms !== undefined && !(Number.isInteger(expect.timeout_ms) && expect.timeout_ms >= 0 && expect.timeout_ms <= 5000)) return `actions[${i}].expect.timeout_ms must be 0..5000`;
+  if (expect.poll_ms !== undefined && !(Number.isInteger(expect.poll_ms) && expect.poll_ms >= 50 && expect.poll_ms <= 1000)) return `actions[${i}].expect.poll_ms must be 50..1000`;
+  return '';
+}
 
 export function isLoopback(addr) {
   return addr === '127.0.0.1' || addr === '::1' || addr === '::ffff:127.0.0.1';
@@ -31,13 +57,63 @@ export function hasProxyHeaders(headers) {
 }
 
 /** Server-side half of the batch validation (cws-connect validateDeviceActions). */
-export function validateActions(actions, maxBatch) {
+export function validateActions(actions, maxBatch, targetApp = null) {
   if (!Array.isArray(actions) || actions.length === 0) return 'actions must be a non-empty array';
   if (actions.length > maxBatch) return `at most ${maxBatch} actions per call`;
   for (const [i, a] of actions.entries()) {
     if (!a || typeof a !== 'object' || Array.isArray(a)) return `actions[${i}] must be an object`;
     if (!ACTION_TYPES.has(a.type)) return `actions[${i}].type ${JSON.stringify(a.type)} is not supported`;
-    if (a.type === 'wait' && !(Number.isFinite(a.ms) && a.ms >= 0 && a.ms <= MAX_WAIT_MS)) return `actions[${i}].ms must be 0..${MAX_WAIT_MS}`;
+    if (WINDOW_ACTIONS.has(a.type)) {
+      try { normalizeWindowAction(a); } catch (error) { return `actions[${i}]: ${error.message}`; }
+      continue;
+    }
+    if (a.expect !== undefined) {
+      const error = validateExpectation(a.expect, i);
+      if (error) return error;
+    }
+    if (a.type === 'wait') {
+      if (!(Number.isFinite(a.ms) && a.ms >= 0 && a.ms <= MAX_WAIT_MS)) return `actions[${i}].ms must be 0..${MAX_WAIT_MS}`;
+      if (a.until !== undefined) {
+        const error = validateExpectation(a.until, i);
+        if (error) return error.replace(`actions[${i}].expect`, `actions[${i}].until`);
+      }
+      if (a.bundle_id !== undefined && !(typeof a.bundle_id === 'string' && a.bundle_id)) return `actions[${i}].bundle_id must be a non-empty string`;
+      if (a.pid !== undefined && !(Number.isInteger(a.pid) && a.pid > 0)) return `actions[${i}].pid must be a positive integer`;
+      if (a.window_id !== undefined && !((typeof a.window_id === 'string' && a.window_id) || (Number.isInteger(a.window_id) && a.window_id >= 0))) return `actions[${i}].window_id must be a semantic window id or CGWindowID`;
+      if (a.poll_ms !== undefined && !(Number.isInteger(a.poll_ms) && a.poll_ms >= 50 && a.poll_ms <= 1000)) return `actions[${i}].poll_ms must be 50..1000`;
+    }
+    if (['background_click', 'background_double_click', 'background_move', 'background_drag', 'background_scroll', 'background_keypress', 'background_type'].includes(a.type)) {
+      if (['background_click', 'background_double_click', 'background_move', 'background_scroll'].includes(a.type)
+        && (!Number.isFinite(a.x) || !Number.isFinite(a.y))) return `actions[${i}] needs finite x/y`;
+      if (!Number.isInteger(a.pid) || a.pid <= 0) return `actions[${i}].pid must be a positive integer`;
+      if (!Number.isInteger(a.window_id) || a.window_id <= 0) return `actions[${i}].window_id must be a positive CGWindowID`;
+      if (a.bundle_id !== undefined && (typeof a.bundle_id !== 'string' || !a.bundle_id)) return `actions[${i}].bundle_id must be a non-empty string`;
+      if (!a.bundle_id && !(typeof targetApp === 'string' && targetApp)) return `actions[${i}] needs bundle_id or target_app`;
+      if (a.button !== undefined && !['left', 'right', 'middle'].includes(a.button)) return `actions[${i}].button must be left|right|middle`;
+      if (a.type === 'background_scroll' && !(Number.isFinite(a.scroll_x) && Number.isFinite(a.scroll_y) && (a.scroll_x || a.scroll_y))) return `actions[${i}] needs non-zero finite scroll_x/scroll_y`;
+      if (a.type === 'background_keypress' && !(Array.isArray(a.keys) && a.keys.length && a.keys.every((key) => typeof key === 'string'))) return `actions[${i}].keys must be a non-empty string array`;
+      if (a.type === 'background_type' && !(typeof a.text === 'string' && a.text)) return `actions[${i}].text must be non-empty`;
+      if (a.type === 'background_drag' && !(Array.isArray(a.path) && a.path.length === 2 && a.path.every((point) => Number.isFinite(point?.x) && Number.isFinite(point?.y)))) return `actions[${i}].path must contain exactly two finite points`;
+    }
+    if (a.type === 'ax_action' && !(typeof a.ref === 'string' && a.ref)) return `actions[${i}].ref is required`;
+    if (a.type === 'ax_set_value' && typeof a.value !== 'string') return `actions[${i}].value must be a string`;
+    if (a.type === 'ax_type' && typeof a.text !== 'string') return `actions[${i}].text must be a string`;
+    if (a.type === 'type') {
+      if (!(typeof a.text === 'string' && a.text)) return `actions[${i}].text must be non-empty`;
+      if (a.mode !== undefined && !['insert', 'replace'].includes(a.mode)) return `actions[${i}].mode must be insert|replace`;
+      if (a.delivery_mode !== undefined && !['auto', 'foreground'].includes(a.delivery_mode)) return `actions[${i}].delivery_mode must be auto|foreground`;
+      if (a.ref !== undefined && !(typeof a.ref === 'string' && a.ref)) return `actions[${i}].ref must be a non-empty string`;
+      if (a.bundle_id !== undefined && !(typeof a.bundle_id === 'string' && a.bundle_id)) return `actions[${i}].bundle_id must be a non-empty string`;
+      if (a.pid !== undefined && !(Number.isInteger(a.pid) && a.pid > 0)) return `actions[${i}].pid must be a positive integer`;
+      if (a.window_id !== undefined && !(Number.isInteger(a.window_id) && a.window_id > 0)) return `actions[${i}].window_id must be a positive CGWindowID`;
+    }
+    if (a.type === 'ax_snapshot' && a.max_depth !== undefined && !(Number.isInteger(a.max_depth) && a.max_depth >= 0 && a.max_depth <= 8)) return `actions[${i}].max_depth must be 0..8`;
+    if (a.type === 'ax_snapshot' && a.max_nodes !== undefined && !(Number.isInteger(a.max_nodes) && a.max_nodes >= 1 && a.max_nodes <= 256)) return `actions[${i}].max_nodes must be 1..256`;
+    if (a.type === 'ax_snapshot' && a.bundle_id !== undefined && !(typeof a.bundle_id === 'string' && a.bundle_id)) return `actions[${i}].bundle_id must be a non-empty string`;
+    if (a.type === 'ax_snapshot' && a.pid !== undefined && !(Number.isInteger(a.pid) && a.pid > 0)) return `actions[${i}].pid must be a positive integer`;
+    if (a.type === 'ax_snapshot' && a.window_id !== undefined && !(typeof a.window_id === 'string' && a.window_id)) return `actions[${i}].window_id must be a non-empty AX window id`;
+    if (a.type === 'ax_snapshot' && a.timeout_ms !== undefined && !(Number.isInteger(a.timeout_ms) && a.timeout_ms >= 100 && a.timeout_ms <= 8000)) return `actions[${i}].timeout_ms must be 100..8000`;
+    if (a.type === 'list_windows' && a.bundle_id !== undefined && !(typeof a.bundle_id === 'string' && a.bundle_id)) return `actions[${i}].bundle_id must be a non-empty string`;
   }
   return '';
 }
@@ -59,6 +135,24 @@ function tokenOK(req, token) {
   return a.length === b.length && crypto.timingSafeEqual(a, b);
 }
 
+
+// A gateway transport failure cannot reveal how many native events were posted.
+// Keep client pause state unspecified: loss of a reply is not a Pause action.
+export function transportFailureEvidence(result) {
+  const notSent = result.dispatch_state === 'not_sent';
+  return { ...(notSent ? { executed: 0 } : {}), dispatch_state: result.dispatch_state || 'unknown',
+    execution: { delivery_state: notSent ? 'not_sent' : 'unknown', events_posted: notSent ? 0 : null,
+      automatic_replay_allowed: false, requires_observation: true },
+    automatic_replay_allowed: false, requires_observation: true };
+}
+
+function capabilityRefusal(deviceId, missing) {
+  return { device_id: deviceId, status_code: 426, body: { status: 'error', executed: 0,
+    error: { code: 'capability_unavailable', message: 'The connected client does not support the required action contract; update the client before sending this action.', missing_capabilities: missing,
+      ...(missing.includes(STRICT_BACKGROUND_POINTER) ? { details: { refusal_reason: 'strict_background_pointer_capability_missing' } } : {}) },
+    ...transportFailureEvidence({ dispatch_state: 'not_sent' }), retry_input: false } };
+}
+
 export function createAgentLane({ cfg, store, codes, hub, token, log, now = Date.now }) {
   function deviceView(d) {
     const c = hub.live(d.device_id);
@@ -66,7 +160,8 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, now = Date
       device_id: d.device_id,
       name: d.name,
       online: !!c,
-      ...(c ? { state: c.state, permissions: c.permissions, displays: c.displays, connected_at: new Date(c.connectedAt).toISOString() } : {}),
+      ...(c ? { pause: c.pause || {}, capabilities: [...c.capabilities], ...(c.clientBuild ? { client_build: c.clientBuild } : {}) } : {}),
+      ...(c ? { state: c.state, permissions: c.permissions, authorization: c.authorization, displays: c.displays, connected_at: new Date(c.connectedAt).toISOString() } : {}),
       last_seen_at: c ? new Date(c.lastSeen).toISOString() : d.last_seen_at,
       os_version: d.os_version,
       client_version: d.client_version,
@@ -88,9 +183,26 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, now = Date
     throw Object.assign(new Error(`several Macs are paired (${all.map((d) => `${d.name}=${d.device_id}`).join(', ')}) - pass --device <id>`), { status: 409, code: 'needs_selection' });
   }
 
+  const files = createFileRequests({ resolveDevice, hub, now });
+
   async function execute(body) {
     const d = resolveDevice(body.device);
     const p = body.params && typeof body.params === 'object' ? body.params : {};
+    if (body.action === 'computer.resume') {
+      const principal = resumePrincipal(p.intent, { key: cfg.resumeIntentKey, deviceId: d.device_id, now: now() });
+      const r = await hub.dispatch(d.device_id, { call_id: crypto.randomUUID(), intent: p.intent, principal }, 'control.resume');
+      if (r.error) return { device_id: d.device_id, status_code: r.error === 'device_timeout' ? 504 : 503, body: { error: r.error, ...transportFailureEvidence(r) } };
+      return { device_id: d.device_id, status_code: mapResultStatus(r.result?.status), body: r.result };
+    }
+    if (body.action === 'computer.capabilities') {
+      const c = hub.live(d.device_id);
+      return { device_id: d.device_id, status_code: c ? 200 : 503, body: c
+        ? { status: 'ok', executed: 0, capabilities: [...c.capabilities], gateway_capabilities: [DEVICE_CAPABILITY_ENFORCEMENT, BACKGROUND_PREFERRED_POLICY],
+          policy_contract: { default: 'background_preferred', foreground_selection: 'agent_planned',
+            automatic_replay_allowed: false, same_app_input: 'yield', unknown_owner_input: 'yield',
+            capability_scope: 'transport_support_not_app_effect_verification' } }
+        : { error: 'device_offline' } };
+    }
     let actions;
     let screenshotAfter = p.screenshot_after !== false;
     if (body.action === 'computer.list_apps') {
@@ -101,9 +213,41 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, now = Date
     } else {
       return { device_id: d.device_id, status_code: 400, body: { error: 'unknown_action', message: `unknown action ${JSON.stringify(body.action)}` } };
     }
-    const invalid = validateActions(actions, cfg.maxBatch);
+    const invalid = validateActions(actions, cfg.maxBatch, p.target_app);
     if (invalid) return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_actions', message: invalid } };
 
+    actions = actions.map(action => WINDOW_ACTIONS.has(action.type) ? normalizeWindowAction(action) : action);
+    let policy;
+    try { policy = interactionPolicy(p.interaction_policy) || 'background_preferred'; }
+    catch { return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_interaction_policy' } }; }
+    if (policy === 'background_only' && foregroundActions(actions)) {
+      const refusalCallId = crypto.randomUUID();
+      diagnostic(log, 'execute_refused', { device_id: safeId(d.device_id), call_id: refusalCallId, error_code: 'foreground_disallowed',
+        interaction_policy: policy, actions: actionKinds(actions), dispatch_state: 'not_sent' });
+      return { device_id: d.device_id, status_code: 409, body: { call_id: refusalCallId, status: 'error', executed: 0,
+        error: { code: 'foreground_disallowed', message: 'Background-only calls require exact-window operations; foreground actions were not dispatched.' },
+        delivery_state: 'not_sent', retry_input: false, automatic_replay_allowed: false,
+        recovery: { scope: 'read_only', disposition: 'use_background_window', foreground_activation_required: false,
+          automatic_replay_allowed: false, task_continuation_allowed: false } } };
+    }
+    if (p.required_capabilities !== undefined && (!Array.isArray(p.required_capabilities)
+      || p.required_capabilities.length > 64 || p.required_capabilities.some(c => typeof c !== 'string' || !/^[a-z][a-z0-9_]{0,127}$/.test(c)))) {
+      return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_actions', message: 'required_capabilities must be bounded capability names' } };
+    }
+    const required = [...new Set([...requiredWindowCapabilities(actions), ...requiredPolicyCapabilities(policy), ...(p.required_capabilities || []),
+      ...(needsStrictBackgroundPointer(actions, policy) ? [STRICT_BACKGROUND_POINTER] : [])])];
+    const conn = hub.live(d.device_id);
+    const missing = conn ? required.filter(capability => !conn.capabilities.includes(capability)) : [];
+    if (missing.length) {
+      const refusal = capabilityRefusal(d.device_id, missing);
+      if (missing.includes(STRICT_BACKGROUND_POINTER)) {
+        const callId = crypto.randomUUID(); refusal.body.call_id = callId;
+        diagnostic(log, 'execute_refused', { device_id: safeId(d.device_id), call_id: callId,
+          error_code: 'capability_unavailable', refusal_reason: 'strict_background_pointer_capability_missing',
+          interaction_policy: policy, actions: actionKinds(actions), dispatch_state: 'not_sent' });
+      }
+      return refusal;
+    }
     const t = now();
     const s = hub.session(d.device_id, actions.length, t);
     if (s.rateLimited) return { device_id: d.device_id, status_code: 429, body: { error: 'rate_limited' } };
@@ -116,20 +260,33 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, now = Date
       ...(p.task_hint ? { task_hint: String(p.task_hint).slice(0, 200) } : {}),
       ...(p.target_app ? { target_app: String(p.target_app) } : {}),
       actions,
+      ...(policy ? { interaction_policy: policy } : {}),
+      ...(required.length ? { required_capabilities: required } : {}),
       screenshot_after: screenshotAfter,
     };
     const started = Date.now();
+    const context = { device_id: safeId(d.device_id), call_id: callId, session_id: safeId(s.id),
+      started_at: new Date(started).toISOString(), interaction_policy: policy || 'legacy_unspecified',
+      client_version: safeVersion(conn?.clientVersion), client_build: conn?.clientBuild || null,
+      actions: actionKinds(actions) };
+    diagnostic(log, 'execute_start', context);
     const r = await hub.dispatch(d.device_id, req);
-    const types = actions.map((a) => a.type).join(',');
+    const finished = Date.now();
+    const timing = { finished_at: new Date(finished).toISOString(), duration_ms: finished - started };
     if (r.error) {
+      if (r.error === 'capability_unavailable') {
+        const refusal = capabilityRefusal(d.device_id, r.missing_capabilities);
+        refusal.body.call_id = callId;
+        diagnostic(log, 'execute_result', { ...context, ...timing, ...resultDiagnostic(refusal.body), dispatch_state: 'not_sent' });
+        return refusal;
+      }
       const code = r.error === 'device_timeout' ? 504 : 503;
-      log.info(`execute: device=${d.device_id} call=${callId} actions=[${types}] -> ${r.error} (${Date.now() - started}ms)`);
-      return { device_id: d.device_id, status_code: code, body: { error: r.error, ...(r.message ? { message: r.message } : {}) } };
+      diagnostic(log, 'execute_result', { ...context, ...timing, ...resultDiagnostic({ status: 'error', error: { code: r.error } }),
+        dispatch_state: ['not_sent', 'attempted', 'sent'].includes(r.dispatch_state) ? r.dispatch_state : null });
+      return { device_id: d.device_id, status_code: code, body: { error: r.error, ...(r.message ? { message: r.message } : {}), ...transportFailureEvidence(r) } };
     }
     const status = typeof r.result.status === 'string' ? r.result.status : 'error';
-    // Metadata only: never the screenshot payload or typed text.
-    log.info(`execute: device=${d.device_id} call=${callId} actions=[${types}] -> ${status} executed=${r.result.executed ?? '?'}`
-      + `${r.result.screenshot ? ` screenshot=${r.result.screenshot.width}x${r.result.screenshot.height}` : ''} (${Date.now() - started}ms)`);
+    diagnostic(log, 'execute_result', { ...context, ...timing, ...resultDiagnostic(r.result) });
     return { device_id: d.device_id, status_code: mapResultStatus(status), body: r.result };
   }
 
@@ -149,6 +306,7 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, now = Date
         log.info(`pair-code: issued (expires ${c.expires_at})`);
         return sendJSON(res, 200, { ...c, ttl_s: Math.round(cfg.pairingTtlMs / 1000) });
       }
+      if (req.method === 'POST' && p === '/v1/files') return sendJSON(res, 200, await files(await readJSON(req, 16 * 1024)));
       if (req.method === 'POST' && p === '/v1/execute') return sendJSON(res, 200, await execute(await readJSON(req, MAX_BODY)));
       if (req.method === 'POST' && p === '/v1/unpair') {
         const body = await readJSON(req, MAX_BODY);

@@ -40,6 +40,8 @@ export function loadConfig() {
     pairingTtlMs: int('COMPUTER_REMOTE_PAIRING_TTL_MS', 10 * 60_000),
     actionsPerMinute: int('COMPUTER_REMOTE_ACTIONS_PER_MIN', 60),
     maxBatch: 10,
+    // Provision only with a trusted explicit-user-intent issuer; absent = disabled.
+    resumeIntentKey: process.env.COMPUTER_REMOTE_RESUME_INTENT_KEY || null,
     // Bad pairing codes: per client IP and globally, in a sliding window.
     pairFailMaxPerIp: int('COMPUTER_REMOTE_PAIR_FAIL_PER_IP', 10),
     pairFailMaxGlobal: int('COMPUTER_REMOTE_PAIR_FAIL_GLOBAL', 50),

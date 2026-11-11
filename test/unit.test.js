@@ -4,6 +4,7 @@ import { test } from 'node:test';
 import { normalizeAction, buildBatchParams, interpretExecute } from '../src/lib/actions.js';
 import { parseDevicePublicKey, verifyDeviceSignature, normalizePairingCode, newPairingCode } from '../src/lib/crypto.js';
 import { validateActions, hasProxyHeaders, mapResultStatus } from '../src/lib/agent-lane.js';
+import { safeAuthorization } from '../src/lib/device-lane.js';
 import { actParams } from '../scripts/computer.js';
 
 test('normalizeAction maps Claude computer-tool shapes', () => {
@@ -11,6 +12,84 @@ test('normalizeAction maps Claude computer-tool shapes', () => {
   assert.deepEqual(normalizeAction({ action: 'left_click_drag', start_coordinate: [1, 2], coordinate: [3, 4] }), { type: 'drag', path: [{ x: 1, y: 2 }, { x: 3, y: 4 }] });
   assert.deepEqual(normalizeAction({ type: 'keypress', keys: ['Command', 'Option', 'Escape'] }), { type: 'keypress', keys: ['cmd', 'alt', 'esc'] });
   assert.deepEqual(normalizeAction({ type: 'focus_app', bundle_id: 'com.tinyspeck.slackmacgap' }), { type: 'focus_app', bundle_id: 'com.tinyspeck.slackmacgap' });
+  assert.deepEqual(normalizeAction({ type: 'ax_click', coordinate: [4, 5] }), { type: 'ax_click', x: 4, y: 5 });
+  assert.deepEqual(normalizeAction({ type: 'ax_action', ref: 'ax:1:2', ax_action: 'focus' }), { type: 'ax_action', ref: 'ax:1:2', action: 'focus' });
+  assert.deepEqual(normalizeAction({ type: 'ax_action', ref: 'ax:1:2', action: 'focus' }), { type: 'ax_action', ref: 'ax:1:2', action: 'focus' });
+  assert.deepEqual(normalizeAction({ type: 'ax_set_value', ref: 'ax:1:2', value: 'v' }), { type: 'ax_set_value', ref: 'ax:1:2', value: 'v' });
+  assert.deepEqual(normalizeAction({ type: 'ax_type', text: 't' }), { type: 'ax_type', text: 't' });
+  assert.deepEqual(normalizeAction({
+    type: 'type', text: 'replacement', mode: 'replace', delivery_mode: 'auto',
+    bundle_id: 'com.apple.TextEdit', pid: 501, window_id: 7001,
+    expect: { match: { role: 'AXTextArea', focused: true }, value_equals: 'replacement' },
+  }), {
+    type: 'type', text: 'replacement', mode: 'replace', delivery_mode: 'auto',
+    bundle_id: 'com.apple.TextEdit', pid: 501, window_id: 7001,
+    expect: { match: { role: 'AXTextArea', focused: true }, value_equals: 'replacement' },
+  });
+  assert.throws(() => normalizeAction({ type: 'type', text: 'x', delivery_mode: 'background' }), /auto\|foreground/);
+  assert.deepEqual(normalizeAction({
+    type: 'ax_snapshot', bundle_id: 'com.apple.finder', pid: 501,
+    window_id: 'axw:501:0', max_depth: 2, max_nodes: 16,
+  }), {
+    type: 'ax_snapshot', bundle_id: 'com.apple.finder', pid: 501,
+    window_id: 'axw:501:0', max_depth: 2, max_nodes: 16,
+  });
+  assert.throws(() => normalizeAction({ type: 'ax_snapshot', pid: 0 }), /positive integer/);
+  assert.throws(() => normalizeAction({ type: 'ax_snapshot', window_id: 7001 }), /AX window id/);
+  assert.deepEqual(normalizeAction({ type: 'list_windows', bundle_id: 'com.apple.finder' }), {
+    type: 'list_windows', bundle_id: 'com.apple.finder',
+  });
+  assert.throws(() => normalizeAction({ type: 'list_windows', bundle_id: '' }), /non-empty string/);
+  assert.deepEqual(normalizeAction({
+    type: 'wait', ms: 0, bundle_id: 'com.apple.TextEdit', pid: 501, window_id: 'axw:501:0', poll_ms: 25,
+    until: { match: { role: 'AXTextArea' }, value_equals: 'ready' },
+  }), {
+    type: 'wait', ms: 0, bundle_id: 'com.apple.TextEdit', pid: 501, window_id: 'axw:501:0', poll_ms: 50,
+    until: { match: { role: 'AXTextArea' }, value_equals: 'ready' },
+  });
+  assert.throws(() => normalizeAction({ type: 'wait', ms: 0, until: { match: { value: 'secret' } } }), /unsupported field value/);
+  assert.deepEqual(normalizeAction({
+    type: 'background_click', coordinate: [10.4, 20.6], bundle_id: 'com.apple.TextEdit',
+    pid: 501, window_id: 7001, button: 'right',
+  }), {
+    type: 'background_click', x: 10, y: 21, bundle_id: 'com.apple.TextEdit',
+    pid: 501, window_id: 7001, button: 'right',
+  });
+  assert.deepEqual(normalizeAction({
+    type: 'background_double_click', x: 4, y: 5, pid: 501, window_id: 7001,
+  }), {
+    type: 'background_double_click', x: 4, y: 5, pid: 501, window_id: 7001, button: 'left',
+  });
+  assert.deepEqual(normalizeAction({ type: 'background_scroll', x: 4, y: 5, scroll_y: 3, pid: 501, window_id: 7001 }), { type: 'background_scroll', x: 4, y: 5, pid: 501, window_id: 7001, scroll_x: 0, scroll_y: 3 });
+  assert.deepEqual(normalizeAction({
+    type: 'background_scroll', x: 4, y: 5, scroll_y: 3, pid: 501, window_id: 7001,
+    expect: { match: { role: 'AXScrollBar', enabled: true }, value_equals: '', timeout_ms: 750, poll_ms: 25 },
+  }), {
+    type: 'background_scroll', x: 4, y: 5, pid: 501, window_id: 7001, scroll_x: 0, scroll_y: 3,
+    expect: { match: { role: 'AXScrollBar', enabled: true }, value_equals: '', timeout_ms: 750, poll_ms: 50 },
+  });
+  assert.deepEqual(normalizeAction({ type: 'background_move', x: 4, y: 5, pid: 501, window_id: 7001 }), { type: 'background_move', x: 4, y: 5, pid: 501, window_id: 7001 });
+  assert.deepEqual(normalizeAction({ type: 'background_drag', path: [{ x: 1, y: 2 }, { x: 3, y: 4 }], pid: 501, window_id: 7001 }), { type: 'background_drag', path: [{ x: 1, y: 2 }, { x: 3, y: 4 }], pid: 501, window_id: 7001, button: 'left' });
+  assert.deepEqual(normalizeAction({ type: 'background_keypress', keys: 'cmd+s', bundle_id: 'com.apple.TextEdit', pid: 501, window_id: 7001 }), { type: 'background_keypress', bundle_id: 'com.apple.TextEdit', pid: 501, window_id: 7001, keys: ['cmd', 's'] });
+  assert.throws(() => normalizeAction({ type: 'background_type', text: 'x', pid: 501, window_id: 7001, expect: { match: { value: 'secret' } } }), /unsupported field value/);
+  assert.deepEqual(normalizeAction({
+    type: 'background_scroll', x: 4, y: 5, scroll_y: -3, pid: 501, window_id: 7001,
+    expect: { match: { role: 'AXScrollBar', numeric_value_not: 0.25 } },
+  }).expect.match, { role: 'AXScrollBar', numeric_value_not: 0.25 });
+  assert.deepEqual(normalizeAction({ type: 'background_type', text: 'x', bundle_id: 'com.apple.TextEdit', pid: 501, window_id: 7001 }), { type: 'background_type', bundle_id: 'com.apple.TextEdit', pid: 501, window_id: 7001, text: 'x' });
+  assert.deepEqual(normalizeAction({
+    type: 'background_click', x: 1, y: 2, bundle_id: 'com.apple.TextEdit', pid: 501, window_id: 7001,
+    expect: { match: { role: 'AXCheckBox', enabled: true, focused: false, selected: true, expanded: true, checked: true } },
+  }).expect.match, { role: 'AXCheckBox', enabled: true, focused: false, selected: true, expanded: true, checked: true });
+  assert.throws(() => normalizeAction({ type: 'background_click', x: 1, y: 2, pid: 501 }), /positive CGWindowID/);
+  assert.throws(() => normalizeAction({ type: 'background_click', x: 1, y: 2, pid: 501, window_id: 1, button: 'primary' }), /left\|right\|middle/);
+  assert.throws(() => buildBatchParams({
+    actions: [{ type: 'background_click', x: 1, y: 2, pid: 501, window_id: 1 }],
+  }), /bundle_id or target_app/);
+  assert.equal(buildBatchParams({
+    target_app: 'com.apple.TextEdit',
+    actions: [{ type: 'background_click', x: 1, y: 2, pid: 501, window_id: 1 }],
+  }).actions[0].type, 'background_click');
   assert.throws(() => normalizeAction({ type: 'click' }), /needs x,y/);
   assert.throws(() => normalizeAction({ type: 'wait', ms: 6000 }), /0\.\.5000/);
   assert.throws(() => normalizeAction({ type: 'type', text: '' }), /non-empty/);
@@ -20,7 +99,7 @@ test('normalizeAction maps Claude computer-tool shapes', () => {
 
 test('actParams accepts a bare array or an object, CLI flags fill in', () => {
   assert.deepEqual(actParams('[{"type":"screenshot"}]', { app: 'com.apple.Notes', noShot: true }), {
-    device: undefined, params: { actions: [{ type: 'screenshot' }], target_app: 'com.apple.Notes', screenshot_after: false },
+    device: undefined, params: { actions: [{ type: 'screenshot' }], interaction_policy: 'background_preferred', target_app: 'com.apple.Notes', screenshot_after: false },
   });
   assert.equal(actParams('{"device":"d1","actions":[{"type":"screenshot"}]}', {}).device, 'd1');
   assert.throws(() => actParams('nope', {}), /invalid JSON/);
@@ -31,6 +110,25 @@ test('interpretExecute never returns base64 and adds guidance on failure', () =>
   const out = interpretExecute({ status_code: 200, body: { call_id: 'c', status: 'ok', executed: 1, screenshot: { mime: 'image/png', b64: 'QUJD', width: 3, height: 4, scale: 2 } } }, { save: (s) => { saved.push(s.b64); return '/tmp/x.png'; } });
   assert.deepEqual(out.screenshot, { path: '/tmp/x.png', width: 3, height: 4, scale: 2, mime: 'image/png' });
   assert.ok(!JSON.stringify(out).includes('QUJD'));
+  const semantic = interpretExecute({ status_code: 200, body: {
+    status: 'ok',
+    windows: [{ window_id: 'axw:501:0' }],
+    window_discovery: { source: 'core_graphics', ax_windows: { status: 'error', ax_error: -25204 } },
+    elements: [{ ref: 'ax:1:2' }],
+    ax_snapshot: { snapshot_id: 1 },
+    post_ax_snapshot: { snapshot_id: 2 },
+    postcondition_error: { code: 'snapshot_timeout' },
+    action_results: [{ delivery: 'delivered_unverified' }],
+    verifications: [{ action: 'background_scroll', status: 'verified' }],
+  } });
+  assert.equal(semantic.windows[0].window_id, 'axw:501:0');
+  assert.equal(semantic.window_discovery.ax_windows.ax_error, -25204);
+  assert.equal(semantic.elements[0].ref, 'ax:1:2');
+  assert.equal(semantic.ax_snapshot.snapshot_id, 1);
+  assert.equal(semantic.post_ax_snapshot.snapshot_id, 2);
+  assert.equal(semantic.postcondition_error.code, 'snapshot_timeout');
+  assert.equal(semantic.action_results[0].delivery, 'delivered_unverified');
+  assert.equal(semantic.verifications[0].status, 'verified');
   const off = interpretExecute({ status_code: 503, body: { error: 'device_offline' } });
   assert.equal(off.ok, false);
   assert.match(off.agent_instruction, /offline/);
@@ -38,6 +136,40 @@ test('interpretExecute never returns base64 and adds guidance on failure', () =>
 
 test('server-side validation + status mapping', () => {
   assert.equal(validateActions([{ type: 'click', x: 1, y: 1 }], 10), '');
+  assert.equal(validateActions([{ type: 'ax_action', ref: 'ax:1:2', action: 'press' }], 10), '');
+  assert.equal(validateActions([{ type: 'type', text: 'x', mode: 'replace', delivery_mode: 'auto', pid: 501, window_id: 7001 }], 10), '');
+  assert.match(validateActions([{ type: 'type', text: 'x', mode: 'overwrite' }], 10), /insert\|replace/);
+  assert.match(validateActions([{ type: 'ax_action' }], 10), /ref is required/);
+  assert.equal(validateActions([{ type: 'background_click', x: 1, y: 2, pid: 501, window_id: 7001, button: 'left' }], 10, 'com.apple.TextEdit'), '');
+  assert.equal(validateActions([{ type: 'background_double_click', x: 1, y: 2, bundle_id: 'com.apple.TextEdit', pid: 501, window_id: 7001 }], 10), '');
+  assert.equal(validateActions([{ type: 'background_scroll', x: 1, y: 2, scroll_x: 0, scroll_y: 3, bundle_id: 'com.apple.TextEdit', pid: 501, window_id: 7001 }], 10), '');
+  assert.equal(validateActions([{ type: 'background_move', x: 1, y: 2, bundle_id: 'com.apple.TextEdit', pid: 501, window_id: 7001 }], 10), '');
+  assert.equal(validateActions([{ type: 'background_drag', path: [{ x: 1, y: 2 }, { x: 3, y: 4 }], bundle_id: 'com.apple.TextEdit', pid: 501, window_id: 7001 }], 10), '');
+  assert.equal(validateActions([{ type: 'background_keypress', keys: ['cmd', 's'], bundle_id: 'com.apple.TextEdit', pid: 501, window_id: 7001 }], 10), '');
+  assert.equal(validateActions([{
+    type: 'background_scroll', x: 1, y: 2, scroll_x: 0, scroll_y: 3,
+    bundle_id: 'com.apple.TextEdit', pid: 501, window_id: 7001,
+    expect: { match: { role: 'AXScrollBar', numeric_value_not: 0.25 }, timeout_ms: 500, poll_ms: 50 },
+  }], 10), '');
+  assert.match(validateActions([{
+    type: 'background_type', text: 'x', bundle_id: 'com.apple.TextEdit', pid: 501, window_id: 7001,
+    expect: { match: { value: 'secret' } },
+  }], 10), /unsupported field value/);
+  assert.equal(validateActions([{ type: 'background_type', text: 'x', bundle_id: 'com.apple.TextEdit', pid: 501, window_id: 7001 }], 10), '');
+  assert.match(validateActions([{ type: 'background_click', x: 1, y: 2, pid: 501, window_id: 0 }], 10), /positive CGWindowID/);
+  assert.match(validateActions([{ type: 'background_click', x: 1, y: 2, pid: 0, window_id: 7001 }], 10), /positive integer/);
+  assert.match(validateActions([{ type: 'background_click', x: 1, y: Number.NaN, pid: 501, window_id: 7001 }], 10), /finite x\/y/);
+  assert.match(validateActions([{ type: 'background_click', x: 1, y: 2, pid: 501, window_id: 7001 }], 10), /bundle_id or target_app/);
+  assert.equal(validateActions([{ type: 'ax_snapshot', bundle_id: 'com.apple.finder', pid: 501, window_id: 'axw:501:0' }], 10), '');
+  assert.equal(validateActions([{ type: 'list_windows', bundle_id: 'com.apple.finder' }], 10), '');
+  assert.match(validateActions([{ type: 'list_windows', bundle_id: '' }], 10), /non-empty string/);
+  assert.match(validateActions([{ type: 'ax_snapshot', pid: 0 }], 10), /positive integer/);
+  assert.match(validateActions([{ type: 'ax_snapshot', window_id: 7001 }], 10), /AX window id/);
+  assert.equal(validateActions([{
+    type: 'wait', ms: 0, bundle_id: 'com.apple.TextEdit', pid: 501, window_id: 'axw:501:0', poll_ms: 50,
+    until: { match: { role: 'AXTextArea' }, value_equals: 'ready' },
+  }], 10), '');
+  assert.match(validateActions([{ type: 'wait', ms: 0, until: { match: { value: 'secret' } } }], 10), /until\.match has unsupported field value/);
   assert.match(validateActions([{ type: 'wait' }], 10), /ms must be/);
   assert.match(validateActions(new Array(11).fill({ type: 'screenshot' }), 10), /at most 10/);
   assert.deepEqual(['ok', 'needs_app_grant', 'blocked_by_policy', 'paused', 'weird'].map(mapResultStatus), [200, 403, 403, 500, 500]);
@@ -66,4 +198,17 @@ test('keys/signatures: SPKI or raw point; DER or raw r||s; url-safe base64', () 
 test('pairing codes', () => {
   assert.match(newPairingCode(), /^[A-HJ-NP-Z2-9]{8}$/);
   assert.equal(normalizePairingCode('abcd-efgh '), 'ABCDEFGH');
+});
+
+test('authorization status is reduced to privacy-safe metadata', () => {
+  assert.deepEqual(safeAuthorization({
+    revision: 7,
+    credential: 'ready',
+    grants_revision: 6,
+    grants: { 'com.example.Secret': 'always' },
+    session_grants: [['private-session', ['com.example.Secret']]],
+    typed_text: 'never expose this',
+  }), { revision: 7, grants_revision: 6, credential: 'ready' });
+  assert.deepEqual(safeAuthorization({ revision: -1, credential: 'secret-value', grants_revision: 1.5 }), {});
+  assert.deepEqual(safeAuthorization(null), {});
 });

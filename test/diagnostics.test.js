@@ -1,0 +1,86 @@
+import assert from 'node:assert/strict';
+import { test } from 'node:test';
+import { actionKinds, resultDiagnostic, safeBuild, safeCallContext } from '../src/lib/diagnostics.js';
+import { actParams } from '../scripts/computer.js';
+import { startService, cli, postJSON, SimDevice, sleep } from './helpers.js';
+
+const diagnostics = logs => logs.split('\n').filter(l => l.includes('diagnostic ')).map(l => JSON.parse(l.slice(l.indexOf('diagnostic ') + 11)));
+test('diagnostic allowlists reject payloads and log injection', () => {
+  const secret = 'SENSITIVE_CHAT_OR_PATH';
+  const r = resultDiagnostic({ status: secret, executed: -1, error: { code: secret, message: secret, details: {
+    conflict: { kind: secret, scope: 'process', ownership: 'unknown', input_type: 'pointer_move', reason: 'unknown_input_owner', target_pid: 501, window_id: secret, text: secret },
+  } }, diagnostics: { interaction_mode: 'background', failed_action_index: 0, failed_action_kind: 'click', takeover: { ignored_unrelated_events: 4, unknown_owner_events: 1 } },
+  action_results: [{ type: 'act_window', screenshot: secret, transaction: { raw_error: secret }, execution: { delivery_state: secret, cleanup: { completed: true }, events_posted: 0 } }] });
+  assert.doesNotMatch(JSON.stringify(r), new RegExp(secret));
+  assert.equal(r.error_code, 'unknown'); assert.equal(r.conflict.input_type, 'pointer_move');
+  assert.equal(r.diagnostics.ignored_unrelated_events, 4);
+  assert.deepEqual(actionKinds([{ type: 'act_window', action: { type: 'paste', text: secret } }]), [{ type: 'act_window', action: 'paste' }]);
+  assert.deepEqual(safeBuild({ id: '20261111.152315Z', commit: '497edfb', path: secret }), { id: '20261111.152315Z', commit: '497edfb' });
+  assert.equal(safeBuild({ id: secret }), null);
+  assert.equal(safeCallContext({ action_type: secret }).action_type, null);
+  assert.doesNotThrow(() => resultDiagnostic({ error: null, action_results: [null, 3, [], 'secret'] }));
+  assert.doesNotMatch(JSON.stringify(resultDiagnostic({ error: null, action_results: [null, 3, [], 'secret'] })), /secret/);
+});
+
+test('CLI defaults to preferred, preserves explicit policy, and retains strict opt-out', () => {
+  assert.equal(actParams('[{"type":"screenshot"}]', {}).params.interaction_policy, 'background_preferred');
+  assert.equal(actParams('[{"type":"focus_app","bundle_id":"test.app"}]', {}).params.interaction_policy, 'background_preferred');
+  assert.equal(actParams('[{"type":"focus_app","bundle_id":"test.app"}]', { allowForeground: true }).params.interaction_policy, 'foreground_allowed');
+  assert.equal(actParams('{"actions":[{"type":"screenshot"}],"interaction_policy":"foreground_allowed"}', {}).params.interaction_policy, 'foreground_allowed');
+  assert.throws(() => actParams('{"actions":[{"type":"screenshot"}],"interaction_policy":"bogus"}', {}), /interaction_policy/);
+});
+
+test('gateway enforces explicit strict opt-out while preferred default permits agent-selected foreground', async () => {
+  const svc = await startService(); const dev = new SimDevice({ baseURL: svc.deviceURL });
+  try {
+    await dev.pair((await cli(svc, ['pair-code'])).json.code); await dev.connect();
+    const initial = dev.requests.length;
+    for (const actions of [
+      [{ type: 'focus_app', bundle_id: 'test.app' }],
+      [{ type: 'get_window', bundle_id: 'test.app' }, { type: 'focus_app', bundle_id: 'test.app' }],
+      [{ type: 'type', text: 'never log', delivery_mode: 'foreground' }],
+    ]) {
+      const r = await postJSON(`${svc.agentURL}/v1/execute`, { device: dev.deviceId, action: 'computer.batch', params: { actions, interaction_policy: 'background_only' } }, { 'X-Computer-Remote-Token': svc.token() });
+      assert.equal(r.json.status_code, 409); assert.equal(r.json.body.error.code, 'foreground_disallowed');
+      assert.equal(r.json.body.delivery_state, 'not_sent'); assert.equal(r.json.body.recovery.foreground_activation_required, false);
+      assert.equal(dev.requests.length, initial);
+    }
+    const denied = await cli(svc, ['act', '{"actions":[{"type":"focus_app","bundle_id":"test.app"}],"interaction_policy":"background_only"}']);
+    assert.equal(denied.json.code, 'foreground_disallowed'); assert.equal(denied.json.recovery.disposition, 'use_background_window');
+    const allowed = await cli(svc, ['act', '[{"type":"focus_app","bundle_id":"test.app"}]', '--allow-foreground']);
+    assert.equal(allowed.code, 0); assert.equal(dev.requests.at(-1).interaction_policy, 'foreground_allowed');
+    const sentBeforeLegacy = dev.requests.length;
+    const legacy = await postJSON(`${svc.agentURL}/v1/execute`, { device: dev.deviceId, action: 'computer.batch', params: { actions: [{ type: 'focus_app', bundle_id: 'test.app' }] } }, { 'X-Computer-Remote-Token': svc.token() });
+    assert.equal(legacy.json.status_code, 200);
+    assert.equal(dev.requests.length, sentBeforeLegacy + 1);
+    assert.equal(dev.requests.at(-1).interaction_policy, 'background_preferred');
+  } finally { dev.close(); await svc.stop(); }
+});
+
+test('takeover logs correlate pending call, session rollover, precise timing and bounded error metadata', async () => {
+  const svc = await startService(); const dev = new SimDevice({ baseURL: svc.deviceURL });
+  try {
+    await dev.pair((await cli(svc, ['pair-code'])).json.code);
+    await dev.connect({ clientBuild: { id: '20261111.152315Z', secret: 'DO_NOT_LOG' } });
+    dev.respond = req => {
+      dev.send('session.event', { session_id: req.session_id, event: 'user_takeover', call_id: req.call_id,
+        action_index: 0, action_type: 'focus_app', interaction_mode: 'foreground',
+        conflict: { kind: 'pointer', input_type: 'pointer_move', scope: 'desktop', ownership: 'known', reason: 'foreground_input', target_pid: 502, text: 'DO_NOT_LOG' } });
+      return { status: 'error', executed: 0, error: { code: 'user_takeover', message: 'DO_NOT_LOG', details: { password: 'DO_NOT_LOG' } } };
+    };
+    const r = await cli(svc, ['act', '[{"type":"focus_app","bundle_id":"test.app"}]', '--allow-foreground']);
+    assert.equal(r.json.error.code, 'user_takeover'); const first = dev.requests.at(-1);
+    dev.respond = null; await cli(svc, ['apps']); await sleep(20);
+    assert.notEqual(first.session_id, dev.requests.at(-1).session_id);
+    const logs = diagnostics(svc.logs()); const event = logs.find(l => l.event === 'session_event');
+    assert.equal(event.call_id, first.call_id); assert.deepEqual(event.pending_call_ids, [first.call_id]);
+    assert.equal(event.context.conflict.input_type, 'pointer_move');
+    const start = logs.find(l => l.event === 'execute_start' && l.call_id === first.call_id);
+    const end = logs.find(l => l.event === 'execute_result' && l.call_id === first.call_id);
+    assert.equal(end.session_id, first.session_id); assert.equal(end.error_code, 'user_takeover');
+    assert.ok(Date.parse(end.finished_at) >= Date.parse(start.started_at)); assert.ok(end.duration_ms >= 0);
+    assert.deepEqual(end.client_build, { id: '20261111.152315Z' });
+    assert.equal(logs.filter(l => l.event === 'session_created').length, 2);
+    assert.doesNotMatch(svc.logs(), /DO_NOT_LOG/);
+  } finally { dev.close(); await svc.stop(); }
+});
