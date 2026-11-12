@@ -47,5 +47,14 @@ export function loadConfig() {
     pairFailMaxGlobal: int('COMPUTER_REMOTE_PAIR_FAIL_GLOBAL', 50),
     pairFailWindowMs: int('COMPUTER_REMOTE_PAIR_FAIL_WINDOW_MS', 10 * 60_000),
     signatureSkewMs: 5 * 60_000,
+    // Mac client update hint / forced upgrade (see client-update.js). Off unless
+    // COMPUTER_REMOTE_CLIENT_UPDATE_ENABLED=1|true (kill switch).
+    clientUpdate: {
+      enabled: /^(1|true|yes|on)$/i.test(process.env.COMPUTER_REMOTE_CLIENT_UPDATE_ENABLED || ''),
+      latestVersion: process.env.COMPUTER_REMOTE_CLIENT_LATEST_VERSION || '',
+      minVersion: process.env.COMPUTER_REMOTE_CLIENT_MIN_VERSION || '',
+      updateBaseUrl: (process.env.COMPUTER_REMOTE_CLIENT_UPDATE_BASE_URL || '').replace(/\/+$/, ''),
+      notes: process.env.COMPUTER_REMOTE_CLIENT_UPDATE_NOTES || '',
+    },
   };
 }

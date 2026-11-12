@@ -299,6 +299,16 @@ private temporary content; do not forward unrelated app content or secrets.
 Sending messages, submitting forms, deleting, paying or changing accounts still
 requires the owner's specific instruction. Do not unpair without authorization.
 
+## Client updates
+
+If an execute call fails with `error.code: client_outdated`, the owner's Mac
+client is below the gateway's minimum version: nothing was sent. Tell the owner
+to update Coco Computer Use (menu bar -> Check for Updates) and retry after
+`devices` shows `update_required: false`. Do not retry blindly. `devices` also
+shows `client_version` and `outdated` when the update hint is enabled (env
+`COMPUTER_REMOTE_CLIENT_UPDATE_*`, off by default; see README for the wire
+contract and the Caddy `/computer-remote/updates/` static route).
+
 ## Service
 
 Keep the existing component lifecycle and routes in the frontmatter. Only the

@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+- Optional Mac client update hint (`auth_ok.update`) and forced upgrade
+  (`client_outdated` refusal below `min_version`), off by default via
+  `COMPUTER_REMOTE_CLIENT_UPDATE_ENABLED`. Devices listing shows `outdated`.
+
 ## [0.1.1] - 2026-11-12
 
 - Pair with OpenMax Computer Use desktop 0.1.3: background-first agent planning

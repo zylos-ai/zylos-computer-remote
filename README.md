@@ -47,3 +47,49 @@ is not a blanket claim of per-app effect acceptance. Gateway 0.1.1 can be shippe
 as a compatibility source update with the desktop release; a separate GitHub
 Release is not required. OS privacy/Keychain grants stay owner-local, and user
 Pause/Stop is never automatically resumed.
+
+## Client update hint / forced upgrade
+
+Disabled by default (kill switch). Configured by environment variables, like
+the rest of the runtime config (`src/lib/config.js`):
+
+| Env var | Meaning |
+|---|---|
+| `COMPUTER_REMOTE_CLIENT_UPDATE_ENABLED` | `1`/`true` to enable. Anything else = off: `auth_ok` carries no `update` field and nothing is gated. |
+| `COMPUTER_REMOTE_CLIENT_LATEST_VERSION` | Latest published Mac client version (semver), e.g. `0.1.4`. |
+| `COMPUTER_REMOTE_CLIENT_MIN_VERSION` | Minimum supported version. Empty = no forced upgrade. |
+| `COMPUTER_REMOTE_CLIENT_UPDATE_BASE_URL` | Update feed base URL, e.g. `https://<host>/computer-remote/updates` (trailing `/` stripped). |
+| `COMPUTER_REMOTE_CLIENT_UPDATE_NOTES` | Short release notes string shown by the client. |
+
+### Wire contract
+
+When enabled, `auth_ok` gains:
+
+```json
+"update": { "latest": "0.1.4", "min_version": "0.1.3", "url": "https://<host>/computer-remote/updates",
+            "notes": "...", "outdated": true, "required": false }
+```
+
+- `outdated` = `client_version < latest` or `required`; `required` = `client_version < min_version` (semver, pre-release aware).
+- The client fetches `${url}/mac/{arch}/latest-mac.yml` (`arch` = `arm64` | `x64`, electron-updater generic feed layout).
+- A missing / non-semver `client_version` is treated as **not outdated** (warning logged).
+- Clients below `min_version` stay authenticated and online (so they receive the hint), but every
+  agent execute request except `computer.capabilities` is refused before dispatch with HTTP 426:
+  `{ "status": "error", "executed": 0, "error": { "code": "client_outdated", "min_version": "...", "client_version": "...", "latest": "..." }, "delivery_state": "not_sent" }`.
+- `GET /v1/devices` (`computer.js devices`) shows the live `client_version` and, when enabled, `outdated` and `update_required`.
+
+### Hosting the update files
+
+Updates are static files served by Caddy under `/computer-remote/updates/`
+(e.g. `~/zylos/http/public/computer-remote/updates/mac/arm64/latest-mac.yml` plus
+the `.zip`/`.dmg` and blockmaps). This route must be matched **before** the
+`/computer-remote/*` reverse proxy to the device lane. Example snippet (add by hand;
+the component does not edit the Caddyfile):
+
+```caddyfile
+handle_path /computer-remote/updates/* {
+    root * /home/<user>/zylos/http/public/computer-remote/updates
+    header Cache-Control "no-cache"
+    file_server
+}
+```

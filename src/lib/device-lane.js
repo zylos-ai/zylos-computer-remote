@@ -11,6 +11,7 @@ import crypto from 'node:crypto';
 import { WebSocketServer } from 'ws';
 import { parseDevicePublicKey, verifyDeviceSignature, authMessage, unpairMessage, keyFingerprint } from './crypto.js';
 import { DeviceConn, CLOSE_UNAUTHORIZED, CLOSE_UNPAIRED, CLOSE_HEARTBEAT_TIMEOUT } from './hub.js';
+import { updateHint, versionStatus } from './client-update.js';
 import { diagnostic, safeId, safeVersion, safeBuild, safeCallContext } from './diagnostics.js';
 
 const PATH_PAIR = '/device/v1/pair';
@@ -220,10 +221,15 @@ export function createDeviceLane({ cfg, store, codes, limiter, hub, log, now = D
       if (Array.isArray(m.displays)) conn.displays = m.displays.slice(0, 8);
       hub.register(conn);
       store.touch(d.device_id, t, conn.clientVersion ? { client_version: conn.clientVersion } : {});
+      const update = updateHint(cfg.clientUpdate, conn.clientVersion);
+      if (update && !versionStatus(cfg.clientUpdate, conn.clientVersion).known) {
+        (log.warn || log.info)(`ws: device ${d.device_id} reported unparseable client_version ${JSON.stringify(safeVersion(conn.clientVersion))}; treating as not outdated`);
+      }
       conn.send('auth_ok', {
         heartbeat_s: Math.max(1, Math.round(cfg.heartbeatMs / 1000)),
         policy: { max_batch: cfg.maxBatch, call_timeout_s: Math.round(cfg.callTimeoutMs / 1000) },
         capabilities: { screenshot_v1: { max_bytes: 12 << 20 }, transfer_v1: false, file_transfer_v1: { max_file_bytes: 100 * 1024 * 1024, chunk_bytes: 64 * 1024 } },
+        ...(update ? { update } : {}),
       });
       diagnostic(log, 'device_online', { device_id: safeId(d.device_id), client_version: safeVersion(conn.clientVersion), client_build: conn.clientBuild });
       hbTimer = setInterval(() => {

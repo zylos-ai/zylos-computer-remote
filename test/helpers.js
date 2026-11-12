@@ -128,7 +128,7 @@ export class SimDevice {
   }
 
   /** Connects and authenticates. Resolves {authOK} or {closeCode}. */
-  connect({ deviceId = this.deviceId, tamper = false, skipAuth = false, capabilities = ['background_preferred_policy_v1'], clientBuild } = {}) {
+  connect({ deviceId = this.deviceId, tamper = false, skipAuth = false, capabilities = ['background_preferred_policy_v1'], clientBuild, clientVersion = 'sim/1.0' } = {}) {
     const wsURL = this.baseURL.replace(/^http/, 'ws') + '/device/v1/ws';
     this.ws = new WebSocket(wsURL);
     this.closed = new Promise((r) => this.ws.once('close', (code, reason) => r({ code, reason: reason.toString() })));
@@ -143,7 +143,7 @@ export class SimDevice {
           const ts = Math.floor(Date.now() / 1000);
           let sig = this.sign(`${m.nonce}|${deviceId}|${ts}`);
           if (tamper) sig = this.sign(`other-nonce|${deviceId}|${ts}`);
-          this.send('auth', { device_id: deviceId, sig, ts, client_version: 'sim/1.0', ...(clientBuild ? { client_build: clientBuild } : {}), capabilities, permissions: { screen: true, ax: true }, displays: [{ id: 1, w: 1440, h: 900, scale: 2 }] });
+          this.send('auth', { device_id: deviceId, sig, ts, client_version: clientVersion, ...(clientBuild ? { client_build: clientBuild } : {}), capabilities, permissions: { screen: true, ax: true }, displays: [{ id: 1, w: 1440, h: 900, scale: 2 }] });
         } else if (m.type === 'auth_ok') {
           this.authOK = m;
           this.send('status', { state: 'idle', permissions: { screen: true, ax: true } });

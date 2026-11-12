@@ -18,6 +18,7 @@ import { CLOSE_UNPAIRED } from './hub.js';
 import { WINDOW_ACTIONS, normalizeWindowAction, requiredWindowCapabilities, DEVICE_CAPABILITY_ENFORCEMENT } from './window-actions.js';
 import { resumePrincipal } from './resume-intent.js';
 import { createFileRequests } from './file-transfer.js';
+import { versionStatus, outdatedRefusal } from './client-update.js';
 import { diagnostic, safeId, safeVersion, actionKinds, resultDiagnostic, interactionPolicy, foregroundActions, needsStrictBackgroundPointer, STRICT_BACKGROUND_POINTER, requiredPolicyCapabilities, BACKGROUND_PREFERRED_POLICY } from './diagnostics.js';
 
 const MAX_BODY = 1 << 20;
@@ -164,7 +165,9 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, now = Date
       ...(c ? { state: c.state, permissions: c.permissions, authorization: c.authorization, displays: c.displays, connected_at: new Date(c.connectedAt).toISOString() } : {}),
       last_seen_at: c ? new Date(c.lastSeen).toISOString() : d.last_seen_at,
       os_version: d.os_version,
-      client_version: d.client_version,
+      client_version: c?.clientVersion || d.client_version,
+      ...(cfg.clientUpdate?.enabled ? { outdated: versionStatus(cfg.clientUpdate, c?.clientVersion || d.client_version).outdated,
+        update_required: versionStatus(cfg.clientUpdate, c?.clientVersion || d.client_version).required } : {}),
       paired_at: d.created_at,
     };
   }
@@ -188,6 +191,15 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, now = Date
   async function execute(body) {
     const d = resolveDevice(body.device);
     const p = body.params && typeof body.params === 'object' ? body.params : {};
+    if (body.action !== 'computer.capabilities' && cfg.clientUpdate?.enabled && cfg.clientUpdate.minVersion) {
+      const live = hub.live(d.device_id);
+      const v = live ? live.clientVersion : '';
+      if (live && versionStatus(cfg.clientUpdate, v).required) {
+        diagnostic(log, 'execute_refused', { device_id: safeId(d.device_id), error_code: 'client_outdated',
+          client_version: safeVersion(v), min_version: safeVersion(cfg.clientUpdate.minVersion), dispatch_state: 'not_sent' });
+        return outdatedRefusal(d.device_id, cfg.clientUpdate, v);
+      }
+    }
     if (body.action === 'computer.resume') {
       const principal = resumePrincipal(p.intent, { key: cfg.resumeIntentKey, deviceId: d.device_id, now: now() });
       const r = await hub.dispatch(d.device_id, { call_id: crypto.randomUUID(), intent: p.intent, principal }, 'control.resume');

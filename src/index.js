@@ -14,6 +14,7 @@ import { createAgentLane } from './lib/agent-lane.js';
 const ts = () => new Date().toISOString();
 const log = {
   info: (m) => console.log(`${ts()} [computer-remote] ${m}`),
+  warn: (m) => console.warn(`${ts()} [computer-remote] WARN ${m}`),
   error: (m) => console.error(`${ts()} [computer-remote] ERROR ${m}`),
 };
 
