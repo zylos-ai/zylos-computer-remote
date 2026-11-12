@@ -48,52 +48,45 @@ as a compatibility source update with the desktop release; a separate GitHub
 Release is not required. OS privacy/Keychain grants stay owner-local, and user
 Pause/Stop is never automatically resumed.
 
-## Client update hint / forced upgrade
+## Client update reminders
 
-Disabled by default (kill switch). Configured by environment variables, like
-the rest of the runtime config (`src/lib/config.js`):
+Disabled by default. Reminders never block actions, file access, or resume.
+Existing authorization, Stop/Pause and capability gates remain in effect.
 
-| Env var | Meaning |
+| Environment variable | Meaning |
 |---|---|
-| `COMPUTER_REMOTE_CLIENT_UPDATE_ENABLED` | `1`/`true` to enable. Anything else = off: `auth_ok` carries no `update` field and nothing is gated. |
-| `COMPUTER_REMOTE_CLIENT_LATEST_VERSION` | Latest published Mac client version (semver), e.g. `0.1.4`. |
-| `COMPUTER_REMOTE_CLIENT_MIN_VERSION` | Minimum supported version. Empty = no forced upgrade. |
-| `COMPUTER_REMOTE_CLIENT_UPDATE_BASE_URL` | Update feed base URL, e.g. `https://<host>/computer-remote/updates` (trailing `/` stripped). |
-| `COMPUTER_REMOTE_CLIENT_UPDATE_NOTES` | Short release notes string shown by the client. |
+| `COMPUTER_REMOTE_CLIENT_UPDATE_ENABLED` | `1`/`true` enables metadata in `auth_ok`. |
+| `COMPUTER_REMOTE_CLIENT_LATEST_VERSION` | Latest client version (semver). |
+| `COMPUTER_REMOTE_CLIENT_MIN_VERSION` | Recommended minimum (informational only). |
+| `COMPUTER_REMOTE_CLIENT_DOWNLOAD_URL` | HTTPS manual release/download page. |
+| `COMPUTER_REMOTE_CLIENT_UPDATE_NOTES` | Short release notes. |
 
-### Wire contract
-
-When enabled, `auth_ok` gains:
+Example `auth_ok` field:
 
 ```json
-"update": { "latest": "0.1.4", "min_version": "0.1.3", "url": "https://<host>/computer-remote/updates",
-            "notes": "...", "outdated": true, "required": false }
+"update": { "mode": "manual", "latest": "0.1.4", "min_version": "0.1.3",
+            "url": "https://example.com/releases", "notes": "...",
+            "outdated": true, "below_minimum": false, "known": true }
 ```
 
-- `outdated` = `client_version < latest` or `required`; `required` = `client_version < min_version` (semver, pre-release aware).
-- The client fetches `${url}/mac/{arch}/latest-mac.yml` (`arch` = `arm64` | `x64`, electron-updater generic feed layout).
-- A missing / non-semver `client_version` is treated as **not outdated** (warning logged) and is
-  therefore **not gated** by `min_version`. This is deliberate for now (policy undecided).
-- Clients below `min_version` stay authenticated and online (so they receive the hint), but every
-  agent execute request except `computer.capabilities`, and every `/v1/files` request, is refused before dispatch with HTTP 426:
-  `{ "status": "error", "executed": 0, "error": { "code": "client_outdated", "min_version": "...", "client_version": "...", "latest": "..." }, "delivery_state": "not_sent" }`.
-- `GET /v1/devices` (`computer.js devices`) shows the live `client_version` and, when enabled, `outdated` and `update_required`.
+`outdated` means below latest or recommended minimum. `below_minimum` is only
+an advisory flag; there is no `client_outdated` refusal. Semver numeric
+identifiers compare without floating-point precision loss. Unknown client
+versions or invalid comparison targets cannot imply “latest”; `known` is false
+unless the configured latest target can be compared. A minimum-only comparison
+does not establish knowledge of the latest version. Missing/unparseable versions
+are logged and do not block operations.
 
-### Hosting the update files
+`url` opens only on a user click. It must be an HTTPS page without credentials,
+query, fragment or known feed/archive extension. It is never fetched by the
+client. `mode: "manual"` distinguishes it from the old feed-base contract.
+`COMPUTER_REMOTE_CLIENT_UPDATE_BASE_URL` is no longer used; migrate explicitly
+to `COMPUTER_REMOTE_CLIENT_DOWNLOAD_URL`. No static feed hosting is needed.
+Metadata is sent at authentication, so it reflects the last connection.
 
-Updates are static files served by Caddy under `/computer-remote/updates/`
-(e.g. `~/zylos/http/public/computer-remote/updates/mac/arm64/latest-mac.yml` plus
-the `.zip`/`.dmg` and blockmaps). This route must be matched **before** the
-`/computer-remote/*` reverse proxy to the device lane. Example snippet (add by hand;
-the component does not edit the Caddyfile):
-
-```caddyfile
-handle_path /computer-remote/updates/* {
-    root * /home/<user>/zylos/http/public/computer-remote/updates
-    header Cache-Control "no-cache"
-    file_server
-}
-```
+`GET /v1/devices` reports the live version, including an explicitly empty
+version on reconnect; only offline devices use the stored version. When enabled,
+`outdated` and `update_recommended` are advisory fields.
 
 ## Client capability note
 

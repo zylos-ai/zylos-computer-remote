@@ -1,7 +1,7 @@
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { after, before, describe, test } from 'node:test';
-import { compareSemver, versionStatus, updateHint, outdatedRefusal } from '../src/lib/client-update.js';
+import { compareSemver, versionStatus, updateHint } from '../src/lib/client-update.js';
 import { startService, cli, postJSON, SimDevice, sleep } from './helpers.js';
 import { safePause, safePermissions } from '../src/lib/device-lane.js';
 
@@ -30,36 +30,41 @@ describe('semver compare', () => {
     assert.equal(compareSemver('1.0.0-alpha', '1.0.0-1'), 1);
     assert.equal(compareSemver('1.0.0+build.5', '1.0.0'), 0);
   });
+  test('large numeric identifiers compare precisely in both directions', () => {
+    const a = '1.0.0-9007199254740992', b = '1.0.0-9007199254740993';
+    assert.equal(compareSemver(a, b), -1);
+    assert.equal(compareSemver(b, a), 1);
+    assert.equal(compareSemver('9007199254740993.0.0', '9007199254740992.0.0'), 1);
+  });
   test('invalid => null', () => {
-    for (const v of ['', 'sim/1.0', '1.2', null, undefined, 'abc']) assert.equal(compareSemver(v, '1.0.0'), null);
+    for (const v of ['', 'sim/1.0', '1.2', null, undefined, 'abc', '01.2.3', '1.2.3-01', '1.2.3-a..b', '1.2.3+']) assert.equal(compareSemver(v, '1.0.0'), null);
   });
 });
 
 describe('versionStatus / updateHint', () => {
-  const cu = { enabled: true, latestVersion: '1.3.0', minVersion: '1.2.0', updateBaseUrl: 'https://h/computer-remote/updates', notes: 'n' };
+  const cu = { enabled: true, latestVersion: '1.3.0', minVersion: '1.2.0', downloadUrl: 'https://h/releases', notes: 'n' };
   test('disabled => no hint, never outdated', () => {
     assert.equal(updateHint({ ...cu, enabled: false }, '0.0.1'), null);
-    assert.deepEqual(versionStatus({ ...cu, enabled: false }, '0.0.1'), { outdated: false, required: false, known: true });
+    assert.deepEqual(versionStatus({ ...cu, enabled: false }, '0.0.1'), { outdated: false, belowMinimum: false, known: false });
   });
   test('below min => required', () => {
-    assert.deepEqual(updateHint(cu, '1.1.9'), { latest: '1.3.0', min_version: '1.2.0', url: 'https://h/computer-remote/updates', notes: 'n', outdated: true, required: true });
+    assert.deepEqual(updateHint(cu, '1.1.9'), { mode: 'manual', latest: '1.3.0', min_version: '1.2.0', url: 'https://h/releases', notes: 'n', outdated: true, below_minimum: true, known: true });
   });
   test('between min and latest => outdated only', () => {
-    assert.deepEqual(versionStatus(cu, '1.2.0'), { outdated: true, required: false, known: true });
+    assert.deepEqual(versionStatus(cu, '1.2.0'), { outdated: true, belowMinimum: false, known: true });
   });
   test('current => neither', () => {
-    assert.deepEqual(versionStatus(cu, '1.3.0'), { outdated: false, required: false, known: true });
+    assert.deepEqual(versionStatus(cu, '1.3.0'), { outdated: false, belowMinimum: false, known: true });
+  });
+  test('minimum-only comparison does not establish latest-version knowledge', () => {
+    assert.deepEqual(versionStatus({ ...cu, latestVersion: '' }, '1.2.0'), { outdated: false, belowMinimum: false, known: false });
+    assert.deepEqual(versionStatus({ ...cu, latestVersion: 'invalid' }, '1.0.0'), { outdated: true, belowMinimum: true, known: false });
   });
   test('unknown version => not outdated', () => {
-    assert.deepEqual(versionStatus(cu, 'sim/1.0'), { outdated: false, required: false, known: false });
-    assert.deepEqual(versionStatus(cu, ''), { outdated: false, required: false, known: false });
+    assert.deepEqual(versionStatus(cu, 'sim/1.0'), { outdated: false, belowMinimum: false, known: false });
+    assert.deepEqual(versionStatus(cu, ''), { outdated: false, belowMinimum: false, known: false });
   });
-  test('refusal shape', () => {
-    const r = outdatedRefusal('d1', cu, '1.0.0');
-    assert.equal(r.status_code, 426);
-    assert.equal(r.body.error.code, 'client_outdated');
-    assert.equal(r.body.error.min_version, '1.2.0');
-  });
+
 });
 
 async function pairedDevice(svc, clientVersion) {
@@ -93,33 +98,41 @@ describe('client update enabled', () => {
   const devs = [];
   before(async () => {
     svc = await startService({ COMPUTER_REMOTE_CLIENT_UPDATE_ENABLED: 'true', COMPUTER_REMOTE_CLIENT_LATEST_VERSION: '1.3.0',
-      COMPUTER_REMOTE_CLIENT_MIN_VERSION: '1.2.0', COMPUTER_REMOTE_CLIENT_UPDATE_BASE_URL: 'https://h.example/computer-remote/updates/',
+      COMPUTER_REMOTE_CLIENT_MIN_VERSION: '1.2.0', COMPUTER_REMOTE_CLIENT_DOWNLOAD_URL: 'https://h.example/releases/',
       COMPUTER_REMOTE_CLIENT_UPDATE_NOTES: 'fixes' });
   });
   after(async () => { devs.forEach((d) => d.close()); await svc?.stop(); fs.rmSync(svc.dir, { recursive: true, force: true }); });
 
-  test('outdated client: hint in auth_ok, stays online, actions refused with client_outdated', async () => {
+  test('outdated client: reminder in auth_ok, actions and file requests still dispatched', async () => {
     const dev = await pairedDevice(svc, '1.1.0'); devs.push(dev);
-    assert.deepEqual(dev.authOK.update, { latest: '1.3.0', min_version: '1.2.0', url: 'https://h.example/computer-remote/updates', notes: 'fixes', outdated: true, required: true });
+    assert.deepEqual(dev.authOK.update, { mode: 'manual', latest: '1.3.0', min_version: '1.2.0', url: 'https://h.example/releases', notes: 'fixes', outdated: true, below_minimum: true, known: true });
     const ls = await cli(svc, ['devices']);
     const d = ls.json.devices[0];
-    assert.deepEqual([d.online, d.client_version, d.outdated, d.update_required], [true, '1.1.0', true, true]);
+    assert.deepEqual([d.online, d.client_version, d.outdated, d.update_recommended], [true, '1.1.0', true, true]);
     const r = await cli(svc, ['apps']);
-    assert.notEqual(r.code, 0);
-    assert.equal(r.json.error.code, 'client_outdated');
-    assert.equal(r.json.error.min_version, '1.2.0');
-    assert.equal(dev.requests.length, 0);
+    assert.equal(r.code, 0, r.stdout + r.stderr);
+    assert.equal(dev.requests.length, 1);
     const f = await postJSON(`${svc.agentURL}/v1/files`, { op: 'roots' }, { 'X-Computer-Remote-Token': svc.token() });
-    assert.equal(f.json.status_code, 426);
-    assert.equal(f.json.body.error.code, 'client_outdated');
-    assert.equal(f.json.body.error.min_version, '1.2.0');
-    assert.match(svc.logs(), /client_outdated/);
+    assert.equal(f.json.body.error.code, 'capability_unavailable', 'existing file capability gate is retained');
+    assert.notEqual(f.json.body?.error?.code, 'client_outdated');
+    dev.close(); await sleep(100);
+  });
+
+  test('empty live reconnect version does not reuse stored old version', async () => {
+    const dev = await pairedDevice(svc, '1.1.0'); devs.push(dev);
+    dev.close(); await sleep(100);
+    await dev.connect({ clientVersion: '' }); await sleep(80);
+    const d = (await cli(svc, ['devices'])).json.devices.find(d => d.device_id === dev.deviceId);
+    assert.equal(d.client_version, '');
+    assert.equal(d.outdated, false);
+    assert.equal(d.update_recommended, false);
+    assert.equal(dev.authOK.update.known, false);
     dev.close(); await sleep(100);
   });
 
   test('current client: not outdated, actions dispatched', async () => {
     const dev = await pairedDevice(svc, '1.3.0'); devs.push(dev);
-    assert.deepEqual([dev.authOK.update.outdated, dev.authOK.update.required], [false, false]);
+    assert.deepEqual([dev.authOK.update.outdated, dev.authOK.update.below_minimum], [false, false]);
     const r = await cli(svc, ['apps', '--device', dev.deviceId]);
     assert.equal(r.code, 0, r.stdout + r.stderr);
     assert.equal(dev.requests.length, 1);
@@ -128,7 +141,7 @@ describe('client update enabled', () => {
 
   test('unparseable client version: not outdated, warn logged, actions allowed', async () => {
     const dev = await pairedDevice(svc, 'sim/1.0'); devs.push(dev);
-    assert.equal(dev.authOK.update.required, false);
+    assert.equal(dev.authOK.update.below_minimum, false);
     assert.match(svc.logs(), /unparseable client_version/);
     const r = await cli(svc, ['apps', '--device', dev.deviceId]);
     assert.equal(r.code, 0, r.stdout + r.stderr);

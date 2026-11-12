@@ -2,11 +2,11 @@
 
 ## [Unreleased]
 
-- Optional Mac client update hint (`auth_ok.update`) and forced upgrade
-  (`client_outdated` refusal below `min_version`), off by default via
-  `COMPUTER_REMOTE_CLIENT_UPDATE_ENABLED`. Devices listing shows `outdated`.
-  The gate also covers `/v1/files`. Clients sending no or an unparseable
-  `client_version` are not gated (documented, policy undecided).
+- Optional reminder-only Mac client update metadata (`auth_ok.update`), off by
+  default. Manual download pages replace feed bases; no automatic download,
+  installation, restart or version-based operation blocking.
+- Compare large numeric semver identifiers exactly and preserve live empty
+  versions in device listings instead of falling back to stale stored values.
 - Accept the client's `startup_pause` pause reason; whitelist reported
   `permissions` keys/values instead of storing them raw.
 - Note: clients without `background_preferred_policy_v1` get 426
