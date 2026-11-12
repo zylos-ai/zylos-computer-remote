@@ -17,7 +17,7 @@ import { sendJSON, readJSON } from './device-lane.js';
 import { CLOSE_UNPAIRED } from './hub.js';
 import { WINDOW_ACTIONS, normalizeWindowAction, requiredWindowCapabilities, DEVICE_CAPABILITY_ENFORCEMENT } from './window-actions.js';
 import { resumePrincipal } from './resume-intent.js';
-import { createFileRequests } from './file-transfer.js';
+import { createFileRequests, validateFileRequest } from './file-transfer.js';
 import { versionStatus, outdatedRefusal } from './client-update.js';
 import { diagnostic, safeId, safeVersion, actionKinds, resultDiagnostic, interactionPolicy, foregroundActions, needsStrictBackgroundPointer, STRICT_BACKGROUND_POINTER, requiredPolicyCapabilities, BACKGROUND_PREFERRED_POLICY } from './diagnostics.js';
 
@@ -186,19 +186,31 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, now = Date
     throw Object.assign(new Error(`several Macs are paired (${all.map((d) => `${d.name}=${d.device_id}`).join(', ')}) - pass --device <id>`), { status: 409, code: 'needs_selection' });
   }
 
-  const files = createFileRequests({ resolveDevice, hub, now });
+  const fileRequests = createFileRequests({ resolveDevice, hub, now });
+
+  // Forced upgrade: a live client below min_version gets nothing dispatched.
+  function outdatedGate(deviceId) {
+    if (!cfg.clientUpdate?.enabled || !cfg.clientUpdate.minVersion) return null;
+    const live = hub.live(deviceId);
+    const v = live ? live.clientVersion : '';
+    if (!live || !versionStatus(cfg.clientUpdate, v).required) return null;
+    diagnostic(log, 'execute_refused', { device_id: safeId(deviceId), error_code: 'client_outdated',
+      client_version: safeVersion(v), min_version: safeVersion(cfg.clientUpdate.minVersion), dispatch_state: 'not_sent' });
+    return outdatedRefusal(deviceId, cfg.clientUpdate, v);
+  }
+
+  async function files(body) {
+    validateFileRequest(body);
+    const refused = outdatedGate(resolveDevice(body?.device).device_id);
+    return refused || fileRequests(body);
+  }
 
   async function execute(body) {
     const d = resolveDevice(body.device);
     const p = body.params && typeof body.params === 'object' ? body.params : {};
-    if (body.action !== 'computer.capabilities' && cfg.clientUpdate?.enabled && cfg.clientUpdate.minVersion) {
-      const live = hub.live(d.device_id);
-      const v = live ? live.clientVersion : '';
-      if (live && versionStatus(cfg.clientUpdate, v).required) {
-        diagnostic(log, 'execute_refused', { device_id: safeId(d.device_id), error_code: 'client_outdated',
-          client_version: safeVersion(v), min_version: safeVersion(cfg.clientUpdate.minVersion), dispatch_state: 'not_sent' });
-        return outdatedRefusal(d.device_id, cfg.clientUpdate, v);
-      }
+    if (body.action !== 'computer.capabilities') {
+      const refused = outdatedGate(d.device_id);
+      if (refused) return refused;
     }
     if (body.action === 'computer.resume') {
       const principal = resumePrincipal(p.intent, { key: cfg.resumeIntentKey, deviceId: d.device_id, now: now() });

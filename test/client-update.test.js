@@ -2,7 +2,22 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { after, before, describe, test } from 'node:test';
 import { compareSemver, versionStatus, updateHint, outdatedRefusal } from '../src/lib/client-update.js';
-import { startService, cli, SimDevice, sleep } from './helpers.js';
+import { startService, cli, postJSON, SimDevice, sleep } from './helpers.js';
+import { safePause, safePermissions } from '../src/lib/device-lane.js';
+
+describe('device status sanitizers', () => {
+  test('pause keeps startup_pause', () => {
+    assert.deepEqual(safePause({ reason: 'startup_pause', emergency_stop: false }), { reason: 'startup_pause', emergency_stop: false });
+    assert.deepEqual(safePause({ reason: 'bogus' }), {});
+  });
+  test('permissions are whitelisted', () => {
+    assert.deepEqual(safePermissions({ screen: true, ax: false, accessibility: 'granted', input_monitoring: 'not_determined',
+      secret: 'x', screen2: true, automation: { nested: 1 } }), { screen: true, ax: false, accessibility: 'granted', input_monitoring: 'not_determined' });
+    assert.deepEqual(safePermissions({ screen: 'Has Spaces <script>' }), {});
+    assert.deepEqual(safePermissions(['screen']), {});
+    assert.deepEqual(safePermissions(null), {});
+  });
+});
 
 describe('semver compare', () => {
   test('orders versions', () => {
@@ -94,6 +109,10 @@ describe('client update enabled', () => {
     assert.equal(r.json.error.code, 'client_outdated');
     assert.equal(r.json.error.min_version, '1.2.0');
     assert.equal(dev.requests.length, 0);
+    const f = await postJSON(`${svc.agentURL}/v1/files`, { op: 'roots' }, { 'X-Computer-Remote-Token': svc.token() });
+    assert.equal(f.json.status_code, 426);
+    assert.equal(f.json.body.error.code, 'client_outdated');
+    assert.equal(f.json.body.error.min_version, '1.2.0');
     assert.match(svc.logs(), /client_outdated/);
     dev.close(); await sleep(100);
   });
@@ -113,5 +132,20 @@ describe('client update enabled', () => {
     assert.match(svc.logs(), /unparseable client_version/);
     const r = await cli(svc, ['apps', '--device', dev.deviceId]);
     assert.equal(r.code, 0, r.stdout + r.stderr);
+  });
+});
+
+describe('status sanitization end to end', () => {
+  let svc, dev;
+  before(async () => { svc = await startService(); });
+  after(async () => { dev?.close(); await svc?.stop(); fs.rmSync(svc.dir, { recursive: true, force: true }); });
+  test('devices shows startup_pause and only whitelisted permissions', async () => {
+    dev = await pairedDevice(svc, '1.0.0');
+    dev.send('status', { state: 'idle', pause: { generation: 1, reason: 'startup_pause', emergency_stop: false },
+      permissions: { screen: true, accessibility: 'granted', evil: 'x', ax: { deep: true } } });
+    await sleep(80);
+    const d = (await cli(svc, ['devices'])).json.devices[0];
+    assert.equal(d.pause.reason, 'startup_pause');
+    assert.deepEqual(d.permissions, { screen: true, accessibility: 'granted' });
   });
 });

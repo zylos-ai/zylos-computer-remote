@@ -5,6 +5,13 @@
 - Optional Mac client update hint (`auth_ok.update`) and forced upgrade
   (`client_outdated` refusal below `min_version`), off by default via
   `COMPUTER_REMOTE_CLIENT_UPDATE_ENABLED`. Devices listing shows `outdated`.
+  The gate also covers `/v1/files`. Clients sending no or an unparseable
+  `client_version` are not gated (documented, policy undecided).
+- Accept the client's `startup_pause` pause reason; whitelist reported
+  `permissions` keys/values instead of storing them raw.
+- Note: clients without `background_preferred_policy_v1` get 426
+  `capability_unavailable` even for screenshots under the default policy.
+  The Go fake-device e2e test now uses the explicit `foreground_allowed` policy.
 
 ## [0.1.1] - 2026-11-12
 

@@ -301,13 +301,16 @@ requires the owner's specific instruction. Do not unpair without authorization.
 
 ## Client updates
 
-If an execute call fails with `error.code: client_outdated`, the owner's Mac
+If an execute or files call fails with `error.code: client_outdated`, the owner's Mac
 client is below the gateway's minimum version: nothing was sent. Tell the owner
 to update Coco Computer Use (menu bar -> Check for Updates) and retry after
 `devices` shows `update_required: false`. Do not retry blindly. `devices` also
 shows `client_version` and `outdated` when the update hint is enabled (env
 `COMPUTER_REMOTE_CLIENT_UPDATE_*`, off by default; see README for the wire
-contract and the Caddy `/computer-remote/updates/` static route).
+contract and the Caddy `/computer-remote/updates/` static route). A client that
+reports no parseable version is not gated. `capability_unavailable` with
+`background_preferred_policy_v1` missing (even for a screenshot) also means the
+client is too old: ask the owner to update it.
 
 ## Service
 

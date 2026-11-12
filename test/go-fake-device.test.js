@@ -18,7 +18,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { after, before, describe, test } from 'node:test';
-import { startService, cli, startPrefixProxy, sleep } from './helpers.js';
+import { startService, cli, postJSON, startPrefixProxy, sleep } from './helpers.js';
 
 const REPO = process.env.CWS_CONNECT_DIR || path.join(os.homedir(), 'zylos/workspace/cws-connect');
 const REF = process.env.CWS_CONNECT_REF || 'feat/computer-use-device-gateway';
@@ -93,7 +93,10 @@ describe('computer-remote e2e (cws-connect Go fake-device)', { skip }, () => {
   });
 
   test('screenshot returns the Go client PNG, saved to a temp file', async () => {
-    const r = await cli(svc, ['screenshot']);
+    // The reference Go client predates background_preferred_policy_v1, so the
+    // default policy would be refused (426 capability_unavailable); use the
+    // explicit legacy foreground policy it does support.
+    const r = await cli(svc, ['act', '{"actions":[{"type":"screenshot"}],"screenshot_after":false}', '--allow-foreground']);
     console.log(`# computer.js screenshot -> ${r.stdout.replace(/\s+/g, ' ')}`);
     assert.equal(r.code, 0, r.stderr);
     assert.equal(r.json.status, 'ok');
@@ -117,8 +120,10 @@ describe('computer-remote e2e (cws-connect Go fake-device)', { skip }, () => {
   });
 
   test('apps', async () => {
-    const r = await cli(svc, ['apps']);
-    assert.deepEqual(r.json.apps.map((a) => a.bundle_id), ['com.apple.finder', 'com.apple.Terminal']);
+    const r = await postJSON(`${svc.agentURL}/v1/execute`, { action: 'computer.list_apps', params: { interaction_policy: 'foreground_allowed' } },
+      { 'X-Computer-Remote-Token': svc.token() });
+    assert.equal(r.status, 200, JSON.stringify(r.json));
+    assert.deepEqual(r.json.body.apps.map((a) => a.bundle_id), ['com.apple.finder', 'com.apple.Terminal']);
   });
 
   test('signed device unpair through the prefix kicks the socket', async () => {

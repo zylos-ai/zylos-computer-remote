@@ -72,9 +72,10 @@ When enabled, `auth_ok` gains:
 
 - `outdated` = `client_version < latest` or `required`; `required` = `client_version < min_version` (semver, pre-release aware).
 - The client fetches `${url}/mac/{arch}/latest-mac.yml` (`arch` = `arm64` | `x64`, electron-updater generic feed layout).
-- A missing / non-semver `client_version` is treated as **not outdated** (warning logged).
+- A missing / non-semver `client_version` is treated as **not outdated** (warning logged) and is
+  therefore **not gated** by `min_version`. This is deliberate for now (policy undecided).
 - Clients below `min_version` stay authenticated and online (so they receive the hint), but every
-  agent execute request except `computer.capabilities` is refused before dispatch with HTTP 426:
+  agent execute request except `computer.capabilities`, and every `/v1/files` request, is refused before dispatch with HTTP 426:
   `{ "status": "error", "executed": 0, "error": { "code": "client_outdated", "min_version": "...", "client_version": "...", "latest": "..." }, "delivery_state": "not_sent" }`.
 - `GET /v1/devices` (`computer.js devices`) shows the live `client_version` and, when enabled, `outdated` and `update_required`.
 
@@ -93,3 +94,11 @@ handle_path /computer-remote/updates/* {
     file_server
 }
 ```
+
+## Client capability note
+
+Under the default `background_preferred` policy the gateway requires the client
+capability `background_preferred_policy_v1`. Clients that do not declare it get
+HTTP 426 `capability_unavailable` even for a plain screenshot or app list; only an
+explicit `interaction_policy: "foreground_allowed"` (CLI `act ... --allow-foreground`)
+reaches them. Updating the client is the fix.

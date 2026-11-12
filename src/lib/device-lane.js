@@ -31,12 +31,25 @@ export function safeAuthorization(value) {
   return out;
 }
 
+// Known permission keys from the Mac client; values must be a boolean or a short
+// status token (e.g. "granted", "not_determined"). Everything else is dropped.
+const PERMISSION_KEYS = ['screen', 'ax', 'accessibility', 'input_monitoring', 'automation'];
+export function safePermissions(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
+  const out = {};
+  for (const k of PERMISSION_KEYS) {
+    const v = value[k];
+    if (typeof v === 'boolean' || (typeof v === 'string' && /^[a-z][a-z_-]{0,31}$/.test(v))) out[k] = v;
+  }
+  return out;
+}
+
 export function safePause(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return {};
   const out = {};
   if (Number.isSafeInteger(value.generation) && value.generation >= 0) out.generation = value.generation;
   if (typeof value.epoch === 'string' && /^[A-Za-z0-9-]{1,128}$/.test(value.epoch)) out.epoch = value.epoch;
-  if (value.reason === null || ['local_pause', 'user_takeover', 'emergency_stop'].includes(value.reason)) out.reason = value.reason;
+  if (value.reason === null || ['local_pause', 'user_takeover', 'emergency_stop', 'startup_pause'].includes(value.reason)) out.reason = value.reason;
   if (typeof value.emergency_stop === 'boolean') out.emergency_stop = value.emergency_stop;
   return out;
 }
@@ -177,7 +190,7 @@ export function createDeviceLane({ cfg, store, codes, limiter, hub, log, now = D
           if (m.client_build !== undefined) conn.clientBuild = safeBuild(m.client_build);
           conn.pause = safePause(m.pause);
           if (typeof m.state === 'string') conn.state = m.state;
-          if (m.permissions && typeof m.permissions === 'object') conn.permissions = m.permissions;
+          if (m.permissions && typeof m.permissions === 'object') conn.permissions = safePermissions(m.permissions);
           if (m.authorization && typeof m.authorization === 'object') conn.authorization = safeAuthorization(m.authorization);
           break;
         case 'file.result':
@@ -216,7 +229,7 @@ export function createDeviceLane({ cfg, store, codes, limiter, hub, log, now = D
       conn.clientVersion = String(m.client_version || '').slice(0, 64);
       conn.clientBuild = safeBuild(m.client_build);
       conn.capabilities = Array.isArray(m.capabilities) ? m.capabilities.filter((x) => typeof x === 'string').slice(0, 128) : [];
-      if (m.permissions && typeof m.permissions === 'object') conn.permissions = m.permissions;
+      if (m.permissions && typeof m.permissions === 'object') conn.permissions = safePermissions(m.permissions);
       if (m.authorization && typeof m.authorization === 'object') conn.authorization = safeAuthorization(m.authorization);
       if (Array.isArray(m.displays)) conn.displays = m.displays.slice(0, 8);
       hub.register(conn);
