@@ -2,9 +2,10 @@
 
 ## [Unreleased]
 
-- Optional reminder-only Mac client update metadata (`auth_ok.update`), off by
-  default. Manual download pages replace feed bases; no automatic download,
-  installation, restart or version-based operation blocking.
+- Optional user-initiated Mac client update metadata (`auth_ok.update`), off by
+  default. Separate feed and optional manual page URLs; a local client click begins
+  download/replacement/restart. No background download or version-based gateway
+  operation blocking.
 - Compare large numeric semver identifiers exactly and preserve live empty
   versions in device listings instead of falling back to stale stored values.
 - Accept the client's `startup_pause` pause reason; whitelist reported

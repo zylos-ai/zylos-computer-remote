@@ -45,7 +45,16 @@ function manualUrl(value) {
 export function updateHint(cu, clientVersion) {
   if (!cu?.enabled) return null;
   const s = versionStatus(cu, clientVersion);
-  return { mode: 'manual', latest: cu.latestVersion || null, min_version: cu.minVersion || null,
+  return { mode: 'user_initiated', feed_url: feedBase(cu.updateBaseUrl), latest: parseSemver(cu.latestVersion) ? cu.latestVersion.trim().replace(/^v/, '') : null, min_version: cu.minVersion || null,
     url: manualUrl(cu.downloadUrl), notes: cu.notes || '',
     outdated: s.outdated, below_minimum: s.belowMinimum, known: s.known };
+}
+
+function feedBase(value) {
+  try { if (typeof value !== 'string' || value.length > 2048) return null;
+    const u = new URL(value.trim());
+    if ((u.protocol !== 'https:' && !(u.protocol === 'http:' && ['127.0.0.1', 'localhost', '[::1]'].includes(u.hostname))) || u.username || u.password || u.search || u.hash) return null;
+    if (/\.(?:ya?ml|json|zip|dmg|pkg)\/*$/i.test(decodeURIComponent(u.pathname))) return null;
+    return u.href.replace(/\/+$/, '');
+  } catch { return null; }
 }

@@ -48,7 +48,7 @@ describe('versionStatus / updateHint', () => {
     assert.deepEqual(versionStatus({ ...cu, enabled: false }, '0.0.1'), { outdated: false, belowMinimum: false, known: false });
   });
   test('below min => required', () => {
-    assert.deepEqual(updateHint(cu, '1.1.9'), { mode: 'manual', latest: '1.3.0', min_version: '1.2.0', url: 'https://h/releases', notes: 'n', outdated: true, below_minimum: true, known: true });
+    assert.deepEqual(updateHint(cu, '1.1.9'), { mode: 'user_initiated', feed_url: null, latest: '1.3.0', min_version: '1.2.0', url: 'https://h/releases', notes: 'n', outdated: true, below_minimum: true, known: true });
   });
   test('between min and latest => outdated only', () => {
     assert.deepEqual(versionStatus(cu, '1.2.0'), { outdated: true, belowMinimum: false, known: true });
@@ -105,7 +105,7 @@ describe('client update enabled', () => {
 
   test('outdated client: reminder in auth_ok, actions and file requests still dispatched', async () => {
     const dev = await pairedDevice(svc, '1.1.0'); devs.push(dev);
-    assert.deepEqual(dev.authOK.update, { mode: 'manual', latest: '1.3.0', min_version: '1.2.0', url: 'https://h.example/releases', notes: 'fixes', outdated: true, below_minimum: true, known: true });
+    assert.deepEqual(dev.authOK.update, { mode: 'user_initiated', feed_url: null, latest: '1.3.0', min_version: '1.2.0', url: 'https://h.example/releases', notes: 'fixes', outdated: true, below_minimum: true, known: true });
     const ls = await cli(svc, ['devices']);
     const d = ls.json.devices[0];
     assert.deepEqual([d.online, d.client_version, d.outdated, d.update_recommended], [true, '1.1.0', true, true]);

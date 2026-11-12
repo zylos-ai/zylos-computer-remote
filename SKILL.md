@@ -302,9 +302,9 @@ requires the owner's specific instruction. Do not unpair without authorization.
 ## Client updates
 
 When enabled, `devices` shows advisory `outdated` and `update_recommended`
-flags. Suggest updating through the client's “Update information…” and manual
-download page when convenient. Version reminders never block operations and
-never authorize downloading, installing, restarting or resuming a stopped client.
+flags. Suggest the client’s “Version and Updates…” Settings card. Only the owner’s
+local “Download and Update” click interrupts tasks and begins an in-app upgrade. Version reminders never block operations and
+do not authorize agent-triggered downloads, installation, restart or Resume.
 Existing capability errors still apply; do not retry an uncertain input result.
 See README for the manual metadata contract and configuration.
 

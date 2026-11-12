@@ -48,9 +48,10 @@ as a compatibility source update with the desktop release; a separate GitHub
 Release is not required. OS privacy/Keychain grants stay owner-local, and user
 Pause/Stop is never automatically resumed.
 
-## Client update reminders
+## User-initiated client updates
 
-Disabled by default. Reminders never block actions, file access, or resume.
+Disabled by default. Version metadata never blocks actions, file access, or resume. A local client
+update click interrupts its task and closes admission as a client lifecycle operation.
 Existing authorization, Stop/Pause and capability gates remain in effect.
 
 | Environment variable | Meaning |
@@ -58,13 +59,14 @@ Existing authorization, Stop/Pause and capability gates remain in effect.
 | `COMPUTER_REMOTE_CLIENT_UPDATE_ENABLED` | `1`/`true` enables metadata in `auth_ok`. |
 | `COMPUTER_REMOTE_CLIENT_LATEST_VERSION` | Latest client version (semver). |
 | `COMPUTER_REMOTE_CLIENT_MIN_VERSION` | Recommended minimum (informational only). |
-| `COMPUTER_REMOTE_CLIENT_DOWNLOAD_URL` | HTTPS manual release/download page. |
+| `COMPUTER_REMOTE_CLIENT_UPDATE_BASE_URL` | Generic update feed base; HTTPS except exact HTTP loopback for tests. |
+| `COMPUTER_REMOTE_CLIENT_DOWNLOAD_URL` | Optional separate HTTPS manual download page. |
 | `COMPUTER_REMOTE_CLIENT_UPDATE_NOTES` | Short release notes. |
 
 Example `auth_ok` field:
 
 ```json
-"update": { "mode": "manual", "latest": "0.1.4", "min_version": "0.1.3",
+"update": { "mode": "user_initiated", "feed_url": "https://example.com/updates", "latest": "0.1.4", "min_version": "0.1.3",
             "url": "https://example.com/releases", "notes": "...",
             "outdated": true, "below_minimum": false, "known": true }
 ```
@@ -77,12 +79,18 @@ unless the configured latest target can be compared. A minimum-only comparison
 does not establish knowledge of the latest version. Missing/unparseable versions
 are logged and do not block operations.
 
-`url` opens only on a user click. It must be an HTTPS page without credentials,
-query, fragment or known feed/archive extension. It is never fetched by the
-client. `mode: "manual"` distinguishes it from the old feed-base contract.
-`COMPUTER_REMOTE_CLIENT_UPDATE_BASE_URL` is no longer used; migrate explicitly
-to `COMPUTER_REMOTE_CLIENT_DOWNLOAD_URL`. No static feed hosting is needed.
-Metadata is sent at authentication, so it reflects the last connection.
+`feed_url` is a generic update base, containing `mac/{arm64|x64}/latest-mac.yml`
+and exact signed archives. A local **Download and Update** click interrupts the
+current task, verifies native cleanup, downloads, prepares native installation
+and restarts the app. No startup/background download, idle-triggered update or
+version-based gateway refusal is introduced. Pause/Stop survive restart.
+
+`url` is only an optional separate manual page; it is never interpreted as a
+feed. The explicit `mode: "user_initiated"` differentiates this contract from
+old auto-update hints. No production release/feed is created by this PR.
+Metadata reflects the last authentication, and empty/invalid data is shown as
+unknown. Feed/page URLs reject credentials, query, fragment and direct archive
+or YAML/JSON file URLs. Only feed URLs permit exact HTTP loopback for tests.
 
 `GET /v1/devices` reports the live version, including an explicitly empty
 version on reconnect; only offline devices use the stored version. When enabled,
