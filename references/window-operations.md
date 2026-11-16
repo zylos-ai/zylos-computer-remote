@@ -1,7 +1,7 @@
 # Window operation reference
 
-This reference describes the negotiated routing contract used by gateway 0.1.1
-and desktop 0.1.3. Check the actual connected client capabilities before dispatch; this document does not assert live effect
+This reference describes the negotiated routing contract used by gateway 0.1.3
+and desktop 0.1.7. Check the actual connected client capabilities before dispatch; this document does not assert live effect
 acceptance, and an older client may not implement these routes.
 
 ## Route policy and task continuity
@@ -23,6 +23,14 @@ only the current call (`foreground_resource_busy`) without ending task progress.
 Keep the task's completed effects independently from session-owned handles.
 Rebind/observe/verify/replan after a yield. The existing execution/recovery fields
 remain authoritative; never automatically replay partial/uncertain input.
+
+For an explicitly selected foreground key, use a fresh bound `act_window` action
+`{"type":"press","key":"cmd+shift+g","delivery_mode":"foreground"}`.
+This requires `foreground_window_key_v1`, an already-front exact receiver,
+and a fresh unused observation. It never activates an app or falls back from
+another attempted route. The default/`auto` press route remains background.
+`background_only` refuses the explicit foreground mode before dispatch.
+Verify the app's effect separately after its matched key-release receipt.
 
 `task_continuation` is authoritative: `waiting_for_authorization` /
 `wait_for_authorization` blocks foreground escalation for missing/denied grants,

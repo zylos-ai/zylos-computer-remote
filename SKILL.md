@@ -275,7 +275,7 @@ observation for each `act_window`.
 | `move` | `x,y` | Targeted native pointer event; do not promise true hover or a moved hardware cursor. |
 | `drag` | `x,y,to_x,to_y,button?` | Targeted native press/drag/release. |
 | `scroll` | `x,y,delta_x?,delta_y?` | Targeted native wheel events; at least one delta must be nonzero. No general AX reveal/scroll adaptation is promised. |
-| `press` | `key` | E.g. `enter` or `cmd+a`; guarded keyboard route, with supported menu equivalents using AX. |
+| `press` | `key,delivery_mode?` | Default/`auto` uses the guarded background key route. Explicit `foreground` requires `foreground_window_key_v1` and an already-front exact observed window; no activation or fallback. |
 | `type` | `text` | Insert into the proven focused text receiver: read-only AXSelectedText preparation first where eligible, otherwise native Unicode keys only before any mutation attempt. Terminal grids skip the AX insertion route. |
 | `paste` | `text` | Explicit clipboard transaction with bounded supported-format snapshot and restoration. Never choose it as an automatic text-input fallback. |
 | `choose_file` | `root_id,relative_path` | Advance one stage of selecting an explicitly requested existing granted file in an exact native Open panel. Requires `background_window_file_chooser`; observe afresh between stages. No Save/authorization dialog or arbitrary host path. |
@@ -289,11 +289,18 @@ fields are not made generally clickable by the AX-first route. If the runtime
 refuses them, stop and report the unsupported intent. A screenshot coordinate
 may be executed through AX; observing pixels does not force synthetic input.
 
+For an explicitly selected foreground shortcut, use a fresh bound `act_window`
+`press` with `delivery_mode:"foreground"`. This keeps the observed exact-window
+identity through native checks before each key-down, including modifier keys.
+It uses foreground conflict monitoring, refuses `background_only`, and never
+falls back from another attempted key route. A successful release receipt is
+not proof that the app acted; observe the result separately.
+
 For `choose_file`, a `file_chooser_foreground_navigation_required` refusal is
 confirmed zero input. Do not repeat the chooser against the same scene. If the
 current policy permits foreground work, explicitly focus the proven target,
-observe it afresh, and plan a separate public foreground `keypress` for
-`cmd+shift+g`. Confirm that the standard navigation sheet actually opened, then
+observe it afresh, and plan a separate bound `press` for `cmd+shift+g` with
+`delivery_mode:"foreground"`. Confirm that the standard navigation sheet actually opened, then
 observe and plan the next NEW chooser stage. Preserve the user's newer foreground
 choice and restore the previous app only after fresh admission. The chooser never
 posts global navigation keys beneath a background action, and an anonymous child

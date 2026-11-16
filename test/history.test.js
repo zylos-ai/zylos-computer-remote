@@ -27,6 +27,17 @@ test('history reconstructs strict non-content schema and never grants effect/rep
   const typed = record(); assert.equal(typed.actions[0].delivery_mode,'foreground'); assert.equal(typed.receipts[0].mechanism,'CGEventUnicode');
 });
 
+test('history remembers explicit bound key route without storing key names or binding tokens', () => {
+  const r = historyRecord({ deviceId: device, now, actions: [{ type: 'act_window', handle: 'SECRET_HANDLE', observation_id: 'SECRET_OBSERVATION',
+    action: { type: 'press', key: 'SECRET_KEY', delivery_mode: 'foreground' } }], result: { status: 'ok', executed: 1,
+      action_results: [{ type: 'act_window', route: 'foreground', mechanism: 'CGEventKey' }] } });
+  assert.deepEqual(r.actions, [{ type: 'act_window', action: 'press', delivery_mode: 'foreground' }]);
+  assert.doesNotMatch(JSON.stringify(r), /SECRET/);
+  assert.equal(r.receipts[0].mechanism, 'CGEventKey');
+  assert.equal(r.receipts[0].route, 'foreground');
+  assert.equal(r.automatic_replay_allowed, false);
+});
+
 test('history validates bounded queries and rejects payload-like unknown fields', () => {
   assert.equal(validateHistoryQuery(new URLSearchParams('limit=100&app=com.tencent.xinWeChat&action=type&status=ok')).limit,100);
   for (const query of ['limit=101','limit=0','limit=-1','limit=NaN','limit=1&limit=2','device=anything','app=/tmp/x','action=SECRET','status=SECRET','text=SECRET','call_id=handle']) assert.throws(() => validateHistoryQuery(new URLSearchParams(query)),{code:'invalid_history_query'});

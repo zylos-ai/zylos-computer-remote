@@ -5,7 +5,7 @@ export const DEVICE_CAPABILITY_ENFORCEMENT = 'device_capability_enforcement_v1';
 export const WINDOW_ACTION_SCHEMA = Object.freeze({
   click: ['x','y','button'], double_click: ['x','y','button'], open: ['x','y'],
   focus_field: ['x','y'], move: ['x','y'], drag: ['x','y','to_x','to_y','button'],
-  scroll: ['x','y','delta_x','delta_y'], press: ['key'], type: ['text'], paste: ['text'], choose_file: ['root_id', 'relative_path'],
+  scroll: ['x','y','delta_x','delta_y'], press: ['key','delivery_mode'], type: ['text'], paste: ['text'], choose_file: ['root_id', 'relative_path'],
 });
 const bad = (message) => Object.assign(new Error(message), { status: 400 });
 const object = (v) => v && typeof v === 'object' && !Array.isArray(v);
@@ -65,9 +65,11 @@ export function normalizeWindowAction(a) {
           if (!out.delta_x && !out.delta_y) throw bad('scroll requires non-zero delta');
         }
       } else if (type === 'press') {
-        fields(op, ['type', 'key']);
+        fields(op, ['type', 'key', 'delivery_mode']);
         out = { type, key: token(op.key, 'key') };
         if (out.key.length > 128) throw bad('key must be at most 128 characters');
+        if (op.delivery_mode !== undefined && !['auto', 'foreground'].includes(op.delivery_mode)) throw bad('press delivery_mode must be auto|foreground');
+        if (op.delivery_mode !== undefined) out.delivery_mode = op.delivery_mode;
       } else if (type === 'choose_file') {
         fields(op, ['type', 'root_id', 'relative_path']);
         if (typeof op.root_id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(op.root_id)) throw bad('Invalid root_id');
@@ -103,7 +105,7 @@ export function requiredWindowCapabilities(actions) {
       required.add('window_observation_v1');
       required.add({ click: 'background_window_click', double_click: 'background_window_click', open: 'background_window_open',
         focus_field: 'background_window_focus_field', move: 'background_window_pointer', drag: 'background_window_pointer',
-        scroll: 'background_window_scroll', press: 'background_window_key',
+        scroll: 'background_window_scroll', press: a.action.delivery_mode === 'foreground' ? 'foreground_window_key_v1' : 'background_window_key',
         type: 'background_window_type_text', paste: 'background_window_paste_plain_text', choose_file: 'background_window_file_chooser' }[a.action.type]);
     }
   }

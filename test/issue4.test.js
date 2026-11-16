@@ -197,6 +197,7 @@ test('canonical client reconciliation and chooser native outcomes survive safe d
   assert.deepEqual(r.effect_reconciliation, { state: 'requires_observation', read_only: true, requires_fresh_observation: true, automatic_replay_allowed: false });
   assert.equal(safeNativeOutcomes([{ native_request_id: 1, method: 'choose_file', state: 'terminal' }])[0].method, 'choose_file');
   assert.equal(safeNativeOutcomes([{ native_request_id: 1, method: 'foreground_type_text', state: 'terminal' }])[0].method, 'foreground_type_text');
+  assert.equal(safeNativeOutcomes([{ native_request_id: 1, method: 'foreground_window_key', state: 'terminal' }])[0].method, 'foreground_window_key');
 });
 
 
