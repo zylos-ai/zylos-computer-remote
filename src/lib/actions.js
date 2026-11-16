@@ -253,6 +253,9 @@ export function normalizeAction(a, i = 0) {
 }
 
 export function buildBatchParams(p) {
+  if (p.target_app !== undefined && (typeof p.target_app !== 'string' || !p.target_app.trim())) {
+    throw bad('target_app must be a non-empty string');
+  }
   const actions = p.actions;
   if (!Array.isArray(actions) || actions.length === 0) throw bad('actions must be a non-empty array');
   if (actions.length > MAX_BATCH) throw bad(`at most ${MAX_BATCH} actions per call - split the batch`);
@@ -267,7 +270,7 @@ export function buildBatchParams(p) {
   const out = { actions: normalized, ...(required.length ? { required_capabilities: required } : {}) };
   const policy = interactionPolicy(p.interaction_policy);
   if (policy !== undefined) out.interaction_policy = policy;
-  if (p.target_app) out.target_app = String(p.target_app);
+  if (p.target_app !== undefined) out.target_app = p.target_app;
   if (p.task_hint) out.task_hint = String(p.task_hint);
   if (p.screenshot_after === false) out.screenshot_after = false;
   if (p.authorization_wait_ms !== undefined) {

@@ -216,6 +216,9 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, n
     } else {
       return { device_id: d.device_id, status_code: 400, body: { error: 'unknown_action', message: `unknown action ${JSON.stringify(body.action)}` } };
     }
+    if (p.target_app !== undefined && (typeof p.target_app !== 'string' || !p.target_app.trim())) {
+      return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_target_app', message: 'target_app must be a non-empty string' } };
+    }
     const invalid = validateActions(actions, cfg.maxBatch, p.target_app);
     if (invalid) return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_actions', message: invalid } };
 

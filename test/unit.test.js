@@ -97,6 +97,14 @@ test('normalizeAction maps Claude computer-tool shapes', () => {
   assert.throws(() => buildBatchParams({ actions: [] }), /non-empty/);
 });
 
+test('batch target_app rejects values that could become bogus permission targets', () => {
+  for (const target_app of [{ bundle_id: 'test.app' }, [], 1, true, false, null, '', '  ']) {
+    assert.throws(() => buildBatchParams({ target_app, actions: [{ type: 'ax_inspect' }] }), /target_app must be a non-empty string/);
+  }
+  assert.equal(buildBatchParams({ target_app: 'test.app', actions: [{ type: 'ax_inspect' }] }).target_app, 'test.app');
+  assert.equal(Object.hasOwn(buildBatchParams({ actions: [{ type: 'ax_inspect' }] }), 'target_app'), false);
+});
+
 test('actParams accepts a bare array or an object, CLI flags fill in', () => {
   assert.deepEqual(actParams('[{"type":"screenshot"}]', { app: 'com.apple.Notes', noShot: true }), {
     device: undefined, params: { actions: [{ type: 'screenshot' }], interaction_policy: 'background_preferred', target_app: 'com.apple.Notes', screenshot_after: false },
