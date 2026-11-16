@@ -124,9 +124,9 @@ export class Hub {
   dispatch(deviceId, req, messageType = 'action.request') {
     const conn = this.live(deviceId);
     if (!conn) return Promise.resolve({ error: 'device_offline', dispatch_state: 'not_sent' });
-    if (messageType === 'file.request' && !conn.capabilities.includes('file_transfer_v1')) return Promise.resolve({ error: 'capability_unavailable', dispatch_state: 'not_sent' });
+    if (messageType === 'file.request' && (!conn.capabilities.includes('file_transfer_v1') || (req.op?.startsWith('upload_') && !conn.capabilities.includes('file_transfer_write_v1')))) return Promise.resolve({ error: 'capability_unavailable', dispatch_state: 'not_sent' });
     if (messageType === 'action.request') {
-      const required = new Set([...requiredWindowCapabilities(req.actions || []), ...requiredPolicyCapabilities(req.interaction_policy), ...(req.required_capabilities || [])]);
+      const required = new Set([...requiredWindowCapabilities(req.actions || []), ...requiredPolicyCapabilities(req.interaction_policy), ...(req.required_capabilities || []), ...(req.authorization_wait_ms !== undefined ? ['authorization_probe_v1'] : []), ...((req.actions || []).some(a => a.type === 'type' && a.delivery_mode === 'foreground' && a.window_id !== undefined) ? ['foreground_window_text_v1'] : [])]);
       const missing = [...required].filter(capability => !conn.capabilities.includes(capability));
       if (missing.length) return Promise.resolve({ error: 'capability_unavailable', missing_capabilities: missing, dispatch_state: 'not_sent' });
     }

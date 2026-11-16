@@ -1,6 +1,6 @@
 ---
 name: computer-remote
-version: 0.1.2
+version: 0.1.3
 description: >-
   Drive the owner's Mac directly: take screenshots, click, double-click, drag,
   scroll, type text, press shortcuts, switch apps and list running apps through
@@ -47,7 +47,8 @@ dependencies: []
 
 Use the paired OpenMax Computer Use menu-bar client through `scripts/computer.js`.
 
-**Compatibility:** gateway 0.1.2 pairs with desktop 0.1.3 through the
+**Compatibility:** gateway 0.1.3 pairs with desktop 0.1.7 for the new issue #4
+features. Existing operations remain capability-negotiated through the
 advertised action and policy capabilities. Inspect `devices` and `capabilities`; an installed
 version or successful dispatch does not establish live effect acceptance.
 An offline device can report a stale client version and omits live pause/permission
@@ -167,6 +168,69 @@ call/session IDs, UTC start/end/duration and advertised client build. Unknown
 ownership/cleanup remains unknown; neither an `ok` dispatch nor idle status proves
 successful effects or completed native cleanup.
 
+## Operation history: reference before repeating a workflow
+
+When a similar task recurs and the current context does not already establish a
+working method, consult the authenticated history before planning input:
+
+```bash
+node "$C" history --device DEVICE_ID --app com.tencent.xinWeChat --action type --status ok --limit 20
+node "$C" history --device DEVICE_ID --call CALL_OR_HISTORY_ID
+```
+
+History records the action-kind sequence, explicit interaction policy and text
+delivery mode, safe receipt routes/mechanisms, status, delivery/cleanup flags and
+latency metadata. Receipt sequences are retained separately; do not assume each
+receipt index matches the requested action index. The gateway stores action calls and logical file outcomes: roots/list/stat,
+upload-begin failures, and upload-commit/abort results (`--action file_upload`).
+Read/chunk traffic is excluded to avoid flooding the history. File records contain
+no paths, root IDs, source/upload IDs or bytes. Signed control intents and task
+descriptions are excluded. It never
+stores typed text, key characters, clipboard contents, screenshots, titles,
+paths/URLs, coordinates, handles or observation tokens. App bundle IDs are exact
+application identities, not free-form labels.
+
+Use the history to select a method to investigate, then bind and observe the
+current exact target afresh. Every record is `effect_verified:false`,
+`automatic_replay_allowed:false`, `requires_fresh_observation:true`. An `ok`
+receipt is not proof of an actual UI effect, current authorization, current
+foreground ownership, a cleared Stop, completed late cleanup or a reusable input
+plan. Never replay an old call, suffix or uncertain mutation from history; it
+contains reference IDs, not executable authority. Failed/uncertain records are
+useful evidence for avoiding the same unsafe route, not permission to bypass it.
+
+`GET /v1/history` uses the same loopback token/proxy checks as execute and requires
+a currently paired device selection. Filters are exact `device`, `app`, `action`,
+`status`, `call_id`; `limit` defaults to 20 and is bounded to 1..100. The managed
+store is under the configured component data directory in `operation-history/`
+(mode 0700), `calls.json` (0600). It retains at most 1000 calls per device, 4000
+in total and 8 MiB, with a 30-day TTL. Expired records are excluded immediately
+from queries and purged on startup, query/new calls or hourly maintenance. Only
+these managed records rotate. Unsafe permissions,
+symlinks, unexpected replacement or corrupt schema disable history and preserve
+the existing file; calls may still execute with `history.persisted:false`.
+History does not silently repair or overwrite an unsafe store. Existing execution
+phase timings exclude the subsequent history write; `history.persistence_ms` in
+the current successful response reports that added persistence cost.
+
+## Permission probes and timing
+
+Ordinary new-client requests return missing permission immediately. To explicitly
+wait for owner-local authorization, pass `authorization_wait_ms` (integer 0..60000)
+in the `act` object. An explicit value requires `authorization_probe_v1` at the
+gateway and reconnect boundary; it is not silently dropped for an older client.
+Waiting is read-only and does not grant permission or replay an input.
+
+`gateway_timing_ms.dispatch_roundtrip` includes transport, client execution and
+client/runtime waits; it is not pure Mac CPU time or pure network time. Other
+gateway phases are validation, result processing and total. Client
+`phase_timing_ms` reports inclusive helper, foreground identity, authorization,
+execution, screenshot and total durations; overlapping phases must not be added
+together. Logs retain bounded numeric metadata, never typed text, paths or image
+content. Use the existing local `/v1/health` endpoint for liveness rather than an
+extra screenshot/observe; a health check never replaces the fresh observation
+needed before input.
+
 ## Default: bind → observe → act → observe
 
 Use exact-window operations for normal app work. Read
@@ -213,7 +277,8 @@ observation for each `act_window`.
 | `scroll` | `x,y,delta_x?,delta_y?` | Targeted native wheel events; at least one delta must be nonzero. No general AX reveal/scroll adaptation is promised. |
 | `press` | `key` | E.g. `enter` or `cmd+a`; guarded keyboard route, with supported menu equivalents using AX. |
 | `type` | `text` | Insert into the proven focused text receiver: read-only AXSelectedText preparation first where eligible, otherwise native Unicode keys only before any mutation attempt. Terminal grids skip the AX insertion route. |
-| `paste` | `text` | Explicit plain-text clipboard transaction. Never choose it as an automatic text-input fallback. |
+| `paste` | `text` | Explicit clipboard transaction with bounded supported-format snapshot and restoration. Never choose it as an automatic text-input fallback. |
+| `choose_file` | `root_id,relative_path` | Advance one stage of selecting an explicitly requested existing granted file in an exact native Open panel. Requires `background_window_file_chooser`; observe afresh between stages. No Save/authorization dialog or arbitrary host path. |
 
 The schema also names `focus_field`, but the normal candidate does not compile
 or advertise its experimental capability. Do not call it unless a separately
@@ -285,6 +350,10 @@ The owner grants directories once in local client settings; the agent then uses
 `files roots`, `files list` and `files pull` without asking them to select each
 file. Screen/app grants do not grant file access. Stop on missing/revoked access,
 Pause or transfer failure; do not bypass through direct filesystem access.
+Explicit uploads use `files push SOURCE --root ROOT_ID --path RELATIVE_PATH`,
+require `file_transfer_write_v1` and a locally authorized WRITE root. Legacy read
+grants stay read-only. Uploads never overwrite existing files or execute them;
+a lost commit acknowledgement requires read-only reconciliation, not retry.
 
 ## Pairing and data safety
 

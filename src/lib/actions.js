@@ -8,7 +8,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { WINDOW_ACTIONS, normalizeWindowAction, requiredWindowCapabilities } from './window-actions.js';
-import { interactionPolicy, safeNativeOutcomes } from './diagnostics.js';
+import { interactionPolicy, safeNativeOutcomes, safePhaseTiming } from './diagnostics.js';
 
 export const MAX_BATCH = 10;
 export const MAX_WAIT_MS = 5000;
@@ -263,19 +263,26 @@ export function buildBatchParams(p) {
       throw bad(`actions[${i}] ${normalized[i].type} needs bundle_id or target_app`);
     }
   }
-  const required = requiredWindowCapabilities(normalized);
+  const required = [...new Set([...requiredWindowCapabilities(normalized), ...(normalized.some(a => a.type === 'type' && a.delivery_mode === 'foreground' && a.window_id !== undefined) ? ['foreground_window_text_v1'] : [])])];
   const out = { actions: normalized, ...(required.length ? { required_capabilities: required } : {}) };
   const policy = interactionPolicy(p.interaction_policy);
   if (policy !== undefined) out.interaction_policy = policy;
   if (p.target_app) out.target_app = String(p.target_app);
   if (p.task_hint) out.task_hint = String(p.task_hint);
   if (p.screenshot_after === false) out.screenshot_after = false;
+  if (p.authorization_wait_ms !== undefined) {
+    if (!Number.isInteger(p.authorization_wait_ms) || p.authorization_wait_ms < 0 || p.authorization_wait_ms > 60000) throw bad('authorization_wait_ms must be an integer from 0 to 60000');
+    out.authorization_wait_ms = p.authorization_wait_ms;
+    out.required_capabilities = [...new Set([...(out.required_capabilities || []), 'authorization_probe_v1'])];
+  }
   return out;
 }
 
 const GUIDANCE = {
   device_offline: 'The Mac is offline (menu-bar app closed, Mac asleep, or no network). Do not retry in a loop; tell the owner and ask them to open Coco Computer Use.',
   device_timeout: 'Delivery and cleanup may be unknown. Do not replay the mutation or infer Pause. Inspect fresh state read-only; block the conflicting write resource until its outcome is known.',
+  delivery_uncertain: 'Input may already have reached the target. Do not repeat it or switch input routes. Inspect the exact target and expected effect read-only; unresolved delivery or cleanup keeps that resource blocked.',
+  capture_geometry_mismatch: 'Capture-to-window geometry did not match. Rebind and observe the exact current window or sheet; do not reuse old pixels or coordinates.',
   rate_limited: 'Too many actions this minute. Wait ~60s or batch fewer, larger steps.',
   denied_by_user: 'The owner rejected this action on the Mac. Do not retry it; ask the owner how to proceed or change plan.',
   needs_app_grant: 'The target app is not authorized yet; the owner was asked on the Mac. Tell the owner, wait for them to allow it, then retry once.',
@@ -322,7 +329,8 @@ export function interpretExecute(data, { save = saveScreenshot } = {}) {
   const status = body.status || (typeof body.error === 'string' ? body.error : null) || (statusCode === 200 ? 'ok' : 'error');
   const out = { ok: statusCode === 200 && status === 'ok', status_code: statusCode, status };
   if (body.executed !== undefined) out.executed = body.executed;
-  for (const key of ['call_id', 'session_id', 'diagnostics', 'recovery', 'incident', 'policy_contract', 'task_continuation', 'foreground_context', 'capabilities', 'gateway_capabilities', 'client_state', 'execution', 'dispatch_state', 'delivery_summary', 'requires_observation', 'automatic_replay_allowed', 'retry_input']) {
+  if (body.phase_timing_ms !== undefined) out.phase_timing_ms = safePhaseTiming(body.phase_timing_ms);
+  for (const key of ['call_id', 'session_id', 'history', 'gateway_timing_ms', 'effect_reconciliation', 'diagnostics', 'recovery', 'incident', 'policy_contract', 'task_continuation', 'foreground_context', 'capabilities', 'gateway_capabilities', 'client_state', 'execution', 'dispatch_state', 'delivery_summary', 'requires_observation', 'automatic_replay_allowed', 'retry_input']) {
     if (body[key] !== undefined) out[key] = body[key];
   }
   if (body.native_outcomes !== undefined) out.native_outcomes = safeNativeOutcomes(body.native_outcomes, { includeBundle: true });
@@ -357,6 +365,6 @@ export function interpretExecute(data, { save = saveScreenshot } = {}) {
       ...(s.app ? { app: s.app } : {}),
     };
   }
-  if (!out.ok) out.agent_instruction = GUIDANCE[status] || GUIDANCE.error;
+  if (!out.ok) out.agent_instruction = GUIDANCE[body.error?.code] || GUIDANCE[status] || GUIDANCE.error;
   return out;
 }

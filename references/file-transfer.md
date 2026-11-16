@@ -1,4 +1,4 @@
-# Client-to-agent file pull
+# Authorized file pull and push
 
 Use this only when the connected client advertises `file_transfer_v1`. The
 owner first allows directories in the local client settings. The agent can
@@ -23,8 +23,7 @@ The current limits are 100 MiB per file and 64 KiB sequential chunks. Hidden,
 partial-download, symbolic-link and non-regular entries are not exportable.
 Wait for the browser download to finish before pulling; a source changed during
 transfer must be observed/listed afresh before a new transfer. No automatic
-retry is included. This interface cannot upload to, delete from or execute on
-the client host.
+retry is included. File pull does not grant upload, deletion or execution on the client host.
 
 The CLI saves to a private temporary file, verifies total length and SHA-256,
 and publishes a new destination without overwriting an existing file. Progress
@@ -39,3 +38,31 @@ file access. Do not auto-Resume, change roots, use direct host reads or another
 transport to evade a refusal. If a transfer fails, inspect the error and obtain
 fresh permission/source state before a new request. Old clients return an
 unsupported-capability result; do not infer support from a version number.
+
+## Agent-to-client upload
+
+Push additionally requires `file_transfer_write_v1` and an explicit local WRITE
+grant for the selected root. `files roots` reports `permissions:["read"]` or
+`["read","write"]`; legacy directory grants remain read-only. No screen, App,
+or existing read grant implies write authority.
+
+```bash
+node "$C" files push /absolute/agent/source/report.pdf --root WRITE_ROOT_ID --path incoming/report.pdf --device DEVICE_ID
+```
+
+The destination is a relative path in an existing authorized directory; uploads
+do not create directories or overwrite existing entries. Limits are 100 MiB,
+64 KiB sequential canonical-base64 chunks, two active uploads per device and a
+five-minute inactive lifetime. The gateway and client both bind the upload to
+the live device connection, session and root. The client rechecks the grant and
+uses an exclusive temporary file, SHA-256 verification and an atomic no-clobber
+publication. A changed source or mismatched hash is never committed.
+
+Wire operations are `file.request` / `file.result` with `upload_begin`
+(`root_id,relative_path,size,sha256`), `upload_chunk`
+(`root_id,upload_id,offset,data_base64`), `upload_commit` and `upload_abort`
+(`root_id,upload_id`). A lost or invalid acknowledgement is not permission to
+repeat a chunk or commit: inspect the destination read-only. Abort only cleans
+an unpublished temporary upload; it must never delete a published destination.
+The CLI never prints file bytes, retries a mutation or turns a read grant into
+a write grant.

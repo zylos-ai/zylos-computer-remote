@@ -41,10 +41,31 @@ old clients are refused before dispatch. The gateway never retries uncertain
 writes. See `SKILL.md` for target identity, foreground-resource yield, recovery,
 incident reporting and actual-effect verification rules.
 
-This gateway source patch is version **0.1.2**, paired with desktop **0.1.3**.
+This gateway source patch is version **0.1.3**. New issue #4 features pair with
+desktop **0.1.7** and require their advertised capabilities.
 `background_preferred_policy_v1` is required for preferred calls; protocol support
 is not a blanket claim of per-app effect acceptance. Gateway 0.1.2 updates `ws`
 to a patched version for
 [GHSA-58qx-3vcg-4xpx](https://github.com/advisories/GHSA-58qx-3vcg-4xpx).
 OS privacy/Keychain grants stay owner-local, and user Pause/Stop is never
 automatically resumed.
+
+Issue #4 improvements add correlated client/gateway phase timings, explicit
+capability-negotiated authorization waits and authorized no-overwrite file push.
+`gateway_timing_ms.dispatch_roundtrip` includes client work and runtime waits,
+not pure Mac execution; inclusive client phase timings are not additive.
+See [file transfer](references/file-transfer.md) for the separate WRITE grant
+and bounded chunk/commit contract, and `SKILL.md` for fast permission probes.
+
+When validating coordinated changes in isolated worktrees, set
+`COMPUTER_REMOTE_CONTRACT_PEERS` to a platform-path-delimited list of the intended
+peer contract files. The shared-contract test enforces byte equality against
+those files; without the override it retains the legacy workspace peer lookup.
+This avoids treating an unrelated older checkout as the release's client source.
+
+Authenticated operation memory is available through `computer.js history` and
+`GET /v1/history`. It retains bounded private action-kind/receipt/timing metadata
+per paired device, never raw input, clipboard, scene content or reusable handles.
+History can guide the next method choice; every entry explicitly denies replay
+and UI-effect verification. See `SKILL.md` for filters, retention, fail-safe
+storage behavior and the mandatory fresh-observation step.

@@ -5,7 +5,7 @@ export const DEVICE_CAPABILITY_ENFORCEMENT = 'device_capability_enforcement_v1';
 export const WINDOW_ACTION_SCHEMA = Object.freeze({
   click: ['x','y','button'], double_click: ['x','y','button'], open: ['x','y'],
   focus_field: ['x','y'], move: ['x','y'], drag: ['x','y','to_x','to_y','button'],
-  scroll: ['x','y','delta_x','delta_y'], press: ['key'], type: ['text'], paste: ['text'],
+  scroll: ['x','y','delta_x','delta_y'], press: ['key'], type: ['text'], paste: ['text'], choose_file: ['root_id', 'relative_path'],
 });
 const bad = (message) => Object.assign(new Error(message), { status: 400 });
 const object = (v) => v && typeof v === 'object' && !Array.isArray(v);
@@ -68,6 +68,13 @@ export function normalizeWindowAction(a) {
         fields(op, ['type', 'key']);
         out = { type, key: token(op.key, 'key') };
         if (out.key.length > 128) throw bad('key must be at most 128 characters');
+      } else if (type === 'choose_file') {
+        fields(op, ['type', 'root_id', 'relative_path']);
+        if (typeof op.root_id !== 'string' || !/^[A-Za-z0-9_-]{1,128}$/.test(op.root_id)) throw bad('Invalid root_id');
+        const relative = op.relative_path;
+        if (typeof relative !== 'string' || !relative || relative.length > 4096 || relative.startsWith('/')
+          || relative.includes('\\') || relative.includes('\0') || relative.split('/').some(part => !part || part === '.' || part === '..')) throw bad('Invalid relative_path');
+        out = { type, root_id: op.root_id, relative_path: relative };
       } else if (type === 'type' || type === 'paste') {
         fields(op, ['type', 'text']);
         if (typeof op.text !== 'string' || !op.text || op.text.length > 100000) throw bad('text must contain 1..100000 characters');
@@ -97,7 +104,7 @@ export function requiredWindowCapabilities(actions) {
       required.add({ click: 'background_window_click', double_click: 'background_window_click', open: 'background_window_open',
         focus_field: 'background_window_focus_field', move: 'background_window_pointer', drag: 'background_window_pointer',
         scroll: 'background_window_scroll', press: 'background_window_key',
-        type: 'background_window_type_text', paste: 'background_window_paste_plain_text' }[a.action.type]);
+        type: 'background_window_type_text', paste: 'background_window_paste_plain_text', choose_file: 'background_window_file_chooser' }[a.action.type]);
     }
   }
   return [...required];
