@@ -289,6 +289,17 @@ fields are not made generally clickable by the AX-first route. If the runtime
 refuses them, stop and report the unsupported intent. A screenshot coordinate
 may be executed through AX; observing pixels does not force synthetic input.
 
+For `choose_file`, a `file_chooser_foreground_navigation_required` refusal is
+confirmed zero input. Do not repeat the chooser against the same scene. If the
+current policy permits foreground work, explicitly focus the proven target,
+observe it afresh, and plan a separate public foreground `keypress` for
+`cmd+shift+g`. Confirm that the standard navigation sheet actually opened, then
+observe and plan the next NEW chooser stage. Preserve the user's newer foreground
+choice and restore the previous app only after fresh admission. The chooser never
+posts global navigation keys beneath a background action, and an anonymous child
+dialog is not sufficient authority to type a path. `background_only` tasks retain
+the refusal. This is not an automatic retry or activation sequence.
+
 ## Receipts, refusal and user control
 
 - Inspect `mechanism`, `transaction.route`, compatibility stage diagnostics and

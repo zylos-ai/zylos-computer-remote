@@ -226,3 +226,10 @@ test('server and CLI require an explicit committed acknowledgement, never hash m
     }finally{await fs.rm(dir,{recursive:true,force:true});}
   }
 });
+
+
+test('explicit file navigation refusal remains identifiable without leaking path or input', () => {
+  const diagnostic = resultDiagnostic({ status: 'error', error: { code: 'file_chooser_foreground_navigation_required', message: '/private/owner/path sensitive' }, action_results: [{ type: 'act_window', execution: { delivery_state: 'not_sent', events_posted: 0, cleanup: { completed: true } } }] });
+  assert.equal(diagnostic.error_code, 'file_chooser_foreground_navigation_required');
+  assert.equal(JSON.stringify(diagnostic).includes('/private/owner/path'), false);
+});
