@@ -18,6 +18,7 @@ import { CLOSE_UNPAIRED } from './hub.js';
 import { WINDOW_ACTIONS, normalizeWindowAction, requiredWindowCapabilities, DEVICE_CAPABILITY_ENFORCEMENT } from './window-actions.js';
 import { resumePrincipal } from './resume-intent.js';
 import { createFileRequests } from './file-transfer.js';
+import { historyRecord, validateHistoryQuery } from './history.js';
 import { diagnostic, safeId, safeVersion, actionKinds, resultDiagnostic, interactionPolicy, foregroundActions, needsStrictBackgroundPointer, STRICT_BACKGROUND_POINTER, requiredPolicyCapabilities, BACKGROUND_PREFERRED_POLICY } from './diagnostics.js';
 
 const MAX_BODY = 1 << 20;
@@ -153,7 +154,7 @@ function capabilityRefusal(deviceId, missing) {
     ...transportFailureEvidence({ dispatch_state: 'not_sent' }), retry_input: false } };
 }
 
-export function createAgentLane({ cfg, store, codes, hub, token, log, now = Date.now }) {
+export function createAgentLane({ cfg, store, codes, hub, token, log, history, now = Date.now }) {
   function deviceView(d) {
     const c = hub.live(d.device_id);
     return {
@@ -185,9 +186,11 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, now = Date
 
   const files = createFileRequests({ resolveDevice, hub, now });
 
-  async function execute(body) {
+  async function executeInner(body) {
     const d = resolveDevice(body.device);
+    const received = performance.now();
     const p = body.params && typeof body.params === 'object' ? body.params : {};
+    if (p.authorization_wait_ms !== undefined && (!Number.isInteger(p.authorization_wait_ms) || p.authorization_wait_ms < 0 || p.authorization_wait_ms > 60000)) return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_authorization_wait', message: 'authorization_wait_ms must be an integer from 0 to 60000' } };
     if (body.action === 'computer.resume') {
       const principal = resumePrincipal(p.intent, { key: cfg.resumeIntentKey, deviceId: d.device_id, now: now() });
       const r = await hub.dispatch(d.device_id, { call_id: crypto.randomUUID(), intent: p.intent, principal }, 'control.resume');
@@ -213,6 +216,9 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, now = Date
     } else {
       return { device_id: d.device_id, status_code: 400, body: { error: 'unknown_action', message: `unknown action ${JSON.stringify(body.action)}` } };
     }
+    if (p.target_app !== undefined && (typeof p.target_app !== 'string' || !p.target_app.trim())) {
+      return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_target_app', message: 'target_app must be a non-empty string' } };
+    }
     const invalid = validateActions(actions, cfg.maxBatch, p.target_app);
     if (invalid) return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_actions', message: invalid } };
 
@@ -234,7 +240,7 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, now = Date
       || p.required_capabilities.length > 64 || p.required_capabilities.some(c => typeof c !== 'string' || !/^[a-z][a-z0-9_]{0,127}$/.test(c)))) {
       return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_actions', message: 'required_capabilities must be bounded capability names' } };
     }
-    const required = [...new Set([...requiredWindowCapabilities(actions), ...requiredPolicyCapabilities(policy), ...(p.required_capabilities || []),
+    const required = [...new Set([...requiredWindowCapabilities(actions), ...requiredPolicyCapabilities(policy), ...(p.required_capabilities || []), ...(p.authorization_wait_ms !== undefined ? ['authorization_probe_v1'] : []), ...(actions.some(a => a.type === 'type' && a.delivery_mode === 'foreground' && a.window_id !== undefined) ? ['foreground_window_text_v1'] : []),
       ...(needsStrictBackgroundPointer(actions, policy) ? [STRICT_BACKGROUND_POINTER] : [])])];
     const conn = hub.live(d.device_id);
     const missing = conn ? required.filter(capability => !conn.capabilities.includes(capability)) : [];
@@ -263,6 +269,7 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, now = Date
       ...(policy ? { interaction_policy: policy } : {}),
       ...(required.length ? { required_capabilities: required } : {}),
       screenshot_after: screenshotAfter,
+      ...(p.authorization_wait_ms !== undefined ? { authorization_wait_ms: p.authorization_wait_ms } : {}),
     };
     const started = Date.now();
     const context = { device_id: safeId(d.device_id), call_id: callId, session_id: safeId(s.id),
@@ -270,24 +277,53 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, now = Date
       client_version: safeVersion(conn?.clientVersion), client_build: conn?.clientBuild || null,
       actions: actionKinds(actions) };
     diagnostic(log, 'execute_start', context);
+    const dispatchStarted = performance.now();
     const r = await hub.dispatch(d.device_id, req);
+    const dispatchFinished = performance.now();
+    const gatewayTiming = () => ({ validation: Math.max(0, dispatchStarted - received), dispatch_roundtrip: Math.max(0, dispatchFinished - dispatchStarted), result_processing: Math.max(0, performance.now() - dispatchFinished), total: Math.max(0, performance.now() - received) });
     const finished = Date.now();
-    const timing = { finished_at: new Date(finished).toISOString(), duration_ms: finished - started };
+    const timing = { finished_at: new Date(finished).toISOString(), duration_ms: Math.max(0, finished - started), gateway_timing_ms: gatewayTiming() };
     if (r.error) {
       if (r.error === 'capability_unavailable') {
         const refusal = capabilityRefusal(d.device_id, r.missing_capabilities);
-        refusal.body.call_id = callId;
+        refusal.body.call_id = callId; refusal.body.gateway_timing_ms = gatewayTiming();
         diagnostic(log, 'execute_result', { ...context, ...timing, ...resultDiagnostic(refusal.body), dispatch_state: 'not_sent' });
         return refusal;
       }
       const code = r.error === 'device_timeout' ? 504 : 503;
       diagnostic(log, 'execute_result', { ...context, ...timing, ...resultDiagnostic({ status: 'error', error: { code: r.error } }),
         dispatch_state: ['not_sent', 'attempted', 'sent'].includes(r.dispatch_state) ? r.dispatch_state : null });
-      return { device_id: d.device_id, status_code: code, body: { error: r.error, ...(r.message ? { message: r.message } : {}), ...transportFailureEvidence(r) } };
+      return { device_id: d.device_id, status_code: code, body: { call_id: callId, session_id: s.id, error: r.error, ...(r.message ? { message: r.message } : {}), gateway_timing_ms: gatewayTiming(), ...transportFailureEvidence(r) } };
     }
     const status = typeof r.result.status === 'string' ? r.result.status : 'error';
     diagnostic(log, 'execute_result', { ...context, ...timing, ...resultDiagnostic(r.result) });
-    return { device_id: d.device_id, status_code: mapResultStatus(status), body: r.result };
+    return { device_id: d.device_id, status_code: mapResultStatus(status), body: { ...r.result, call_id: callId, session_id: s.id, gateway_timing_ms: gatewayTiming() } };
+  }
+
+  async function execute(body) {
+    const result = await executeInner(body);
+    if (history && ['computer.batch', 'computer.list_apps'].includes(body.action)) {
+      const actions = body.action === 'computer.list_apps' ? [{ type: 'list_apps' }] : body.params?.actions;
+      const persistStarted = performance.now();
+      const reference = history.append(historyRecord({ deviceId: result.device_id, actions, result: result.body, app: body.params?.target_app, policy: body.params?.interaction_policy ?? 'background_preferred', now: now() }));
+      result.body = { ...result.body, history: reference ? { history_id: reference, persisted: true, persistence_ms: Math.max(0,performance.now()-persistStarted), reference_only: true, automatic_replay_allowed: false }
+        : { persisted: false, reference_only: true, error: history.error || 'history_unavailable', automatic_replay_allowed: false } };
+    }
+    return result;
+  }
+
+  async function fileRequest(body) {
+    const started = performance.now();
+    const result = await files(body);
+    const type = { roots: 'file_roots', list: 'file_list', stat: 'file_stat' }[body.op];
+    const upload = ['upload_commit', 'upload_abort'].includes(body.op) || body.op === 'upload_begin' && result.status_code !== 200;
+    if (history && (type || upload)) {
+      const action = upload ? { type: 'file_upload', operation: { upload_begin: 'begin', upload_commit: 'commit', upload_abort: 'abort' }[body.op] } : { type };
+      const reference = history.append(historyRecord({ deviceId: result.device_id, actions: [action], result: { ...result.body, gateway_timing_ms: { total: Math.max(0,performance.now()-started) } }, now: now() }));
+      result.body = { ...result.body, history: reference ? { history_id: reference, persisted: true, reference_only: true, automatic_replay_allowed: false }
+        : { persisted: false, reference_only: true, error: history.error || 'history_unavailable', automatic_replay_allowed: false } };
+    }
+    return result;
   }
 
   const server = http.createServer(async (req, res) => {
@@ -299,6 +335,13 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, now = Date
     try { p = new URL(req.url, 'http://x').pathname; } catch { p = ''; }
     try {
       if (req.method === 'GET' && p === '/v1/health') return sendJSON(res, 200, { ok: true });
+      if (req.method === 'GET' && p === '/v1/history') {
+        const query = validateHistoryQuery(new URL(req.url, 'http://x').searchParams);
+        const device = resolveDevice(query.device).device_id;
+        if (!history) return sendJSON(res, 503, { error: 'history_unavailable' });
+        const calls = history.query({ ...query, device });
+        return sendJSON(res, 200, { device_id: device, calls, reference_only: true, automatic_replay_allowed: false, requires_fresh_observation: true, effect_verification: 'receipts_do_not_verify_UI_effect' });
+      }
       if (req.method === 'GET' && p === '/v1/devices') return sendJSON(res, 200, { devices: store.list().map(deviceView) });
       if (req.method === 'POST' && p === '/v1/pair-code') {
         const body = await readJSON(req, MAX_BODY);
@@ -306,7 +349,7 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, now = Date
         log.info(`pair-code: issued (expires ${c.expires_at})`);
         return sendJSON(res, 200, { ...c, ttl_s: Math.round(cfg.pairingTtlMs / 1000) });
       }
-      if (req.method === 'POST' && p === '/v1/files') return sendJSON(res, 200, await files(await readJSON(req, 16 * 1024)));
+      if (req.method === 'POST' && p === '/v1/files') return sendJSON(res, 200, await fileRequest(await readJSON(req, 96 * 1024)));
       if (req.method === 'POST' && p === '/v1/execute') return sendJSON(res, 200, await execute(await readJSON(req, MAX_BODY)));
       if (req.method === 'POST' && p === '/v1/unpair') {
         const body = await readJSON(req, MAX_BODY);

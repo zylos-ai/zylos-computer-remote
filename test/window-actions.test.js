@@ -38,6 +38,19 @@ test('window operations require exact bounded schema across ingress and normaliz
     assert.notEqual(validateActions([action], 10), '');
   }
 });
+test('explicit foreground bound press requires its own capability and preserves the default route', () => {
+  const base = { type: 'act_window', handle: 'h', observation_id: 'o', action: { type: 'press', key: 'cmd+shift+g' } };
+  for (const delivery_mode of [undefined, 'auto', 'foreground']) {
+    const a = { ...base, action: { ...base.action, ...(delivery_mode === undefined ? {} : { delivery_mode }) } };
+    assert.deepEqual(normalizeAction(a), a);
+    assert.equal(validateActions([a], 10), '');
+    const caps = requiredWindowCapabilities([a]);
+    assert.ok(caps.includes(delivery_mode === 'foreground' ? 'foreground_window_key_v1' : 'background_window_key'));
+    assert.equal(caps.includes(delivery_mode === 'foreground' ? 'background_window_key' : 'foreground_window_key_v1'), false);
+  }
+  for (const delivery_mode of [null, true, {}, 'background', 'global']) assert.throws(() => normalizeAction({ ...base, action: { ...base.action, delivery_mode } }));
+});
+
 test('focus_field is an explicit window-only operation with no caller button or modifier override', () => {
   const base = { type: 'act_window', handle: 'h', observation_id: 'o', action: { type: 'focus_field', x: 1, y: 2 } };
   assert.deepEqual(normalizeAction(base), base);

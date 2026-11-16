@@ -1,5 +1,24 @@
 # Changelog
 
+## [0.1.3] - 2026-11-16
+
+- Add private, bounded operation history with authenticated CLI/API queries by
+  device, app, action and status. Store only reference metadata; no input payloads,
+  screenshots, coordinates, paths or reusable authority. History never proves UI
+  effect or authorizes replay, and unavailable history does not block execution.
+- Add private bounded operation-reference history with authenticated API/CLI queries, strict metadata redaction and no replay/UI-effect authority.
+
+- Add explicit authorized Agent-to-Mac file import with separate directory WRITE
+  permission, bounded sequential chunks, SHA-256 verification and no overwrite.
+  Old read grants stay read-only; uncertain replies never cause input/file replay.
+- Negotiate exact foreground window text and standard file chooser capabilities
+  with desktop 0.1.7; preserve current-session, Stop and local permission checks.
+- Add fast permission probes with optional explicit authorization waiting, a
+  lightweight gateway health command, correlated inclusive client phase timings
+  and gateway roundtrip timings, and content-free geometry/effect diagnostics.
+- Clarify safe opaque-window and file-panel workflows and read-only reconciliation
+  after uncertain delivery. Retain the patched ws dependency from 0.1.2.
+
 ## [0.1.2] - 2026-11-16
 
 - Update `ws` to `^8.20.1` and refresh the lockfile to fix

@@ -100,6 +100,24 @@ describe('computer-remote e2e (JS simulated device)', () => {
     assert.equal(req.agent.member_id, 'local-agent');
   });
 
+  test('malformed application targets are rejected before any device permission request', async () => {
+    const before = dev.requests.length;
+    for (const target_app of [{ bundle_id: 'test.app' }, [], 1, true, null, '', '  ']) {
+      const r = await postJSON(`${svc.agentURL}/v1/execute`, {
+        device: dev.deviceId, action: 'computer.batch', params: { target_app, actions: [{ type: 'ax_inspect' }] },
+      }, { 'X-Computer-Remote-Token': svc.token() });
+      assert.equal(r.status, 200); // The API wraps action failures in its HTTP response.
+      assert.equal(r.json.status_code, 400);
+      assert.equal(r.json.body.error, 'invalid_target_app');
+      assert.match(JSON.stringify(r.json), /target_app must be a non-empty string/);
+      assert.equal(dev.requests.length, before);
+    }
+    const invalidCLI = await cli(svc, ['act', JSON.stringify({ target_app: { bundle_id: 'test.app' }, actions: [{ type: 'ax_inspect' }] })]);
+    assert.notEqual(invalidCLI.code, 0);
+    assert.match(invalidCLI.stderr + invalidCLI.stdout, /target_app must be a non-empty string/);
+    assert.equal(dev.requests.length, before);
+  });
+
   test('act: Claude computer-tool names are normalized onto the wire protocol', async () => {
     const actions = [
       { action: 'left_click', coordinate: [120.4, 45.6] },

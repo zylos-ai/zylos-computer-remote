@@ -7,7 +7,7 @@ const pick = (value, allowed) => allowed.includes(value) ? value : null;
 const MONITOR_REASONS = ['healthy', 'initialising', 'not_started', 'listen_access_unavailable', 'tap_create_failed', 'tap_disabled_timeout', 'tap_disabled_user_input', 'watcher_start_timeout', 'watch_request_failed', 'unknown'];
 const TAP_LOCATIONS = ['annotated_session', 'session', 'unknown'];
 const ACTIONS = ['get_app', 'get_window', 'observe_window', 'act_window', 'launch_app', 'screenshot', 'click', 'double_click', 'move', 'drag', 'scroll', 'keypress', 'type', 'paste', 'wait', 'focus_app', 'list_apps', 'list_windows', 'ax_click', 'ax_inspect', 'ax_snapshot', 'ax_action', 'ax_set_value', 'ax_type', 'background_click', 'background_double_click', 'background_move', 'background_drag', 'background_scroll', 'background_keypress', 'background_type'];
-const ERROR_CODES = ['user_takeover', 'user_takeover_after_delivery', 'background_monitor_unavailable', 'stale_handle', 'stale_observation', 'stale_target', 'cancelled', 'cancelled_after_delivery', 'paused', 'emergency_stop', 'permission_missing', 'app_blocked', 'app_not_granted', 'blocked_by_policy', 'denied_by_user', 'needs_app_grant', 'timeout', 'helper_timeout', 'device_timeout', 'device_offline', 'delivery_uncertain', 'background_focus_restore_failed', 'background_focus_unverified', 'background_action_not_supported', 'background_delivery_disabled', 'background_delivery_unavailable', 'bad_request', 'unsupported_action', 'rate_limited', 'busy', 'capture_failed', 'capture_geometry_mismatch', 'observation_timeout', 'ambiguous_target', 'identity_unavailable', 'inventory_failed', 'internal', 'foreground_disallowed', 'invalid_interaction_policy', 'capability_unavailable', 'not_sent', 'foreground_resource_busy', 'target_identity_required', 'foreground_target_changed', 'native_cleanup_pending', 'native_outcome_capacity', 'secure_field', 'denied'];
+const ERROR_CODES = ['user_takeover', 'user_takeover_after_delivery', 'background_monitor_unavailable', 'stale_handle', 'stale_observation', 'stale_target', 'cancelled', 'cancelled_after_delivery', 'paused', 'emergency_stop', 'permission_missing', 'app_blocked', 'app_not_granted', 'blocked_by_policy', 'denied_by_user', 'needs_app_grant', 'timeout', 'helper_timeout', 'device_timeout', 'device_offline', 'delivery_uncertain', 'background_focus_restore_failed', 'background_focus_unverified', 'background_action_not_supported', 'background_delivery_disabled', 'background_delivery_unavailable', 'bad_request', 'unsupported_action', 'rate_limited', 'busy', 'capture_failed', 'capture_geometry_mismatch', 'observation_timeout', 'ambiguous_target', 'identity_unavailable', 'inventory_failed', 'internal', 'foreground_disallowed', 'invalid_interaction_policy', 'capability_unavailable', 'not_sent', 'foreground_resource_busy', 'target_identity_required', 'foreground_target_changed', 'native_cleanup_pending', 'native_outcome_capacity', 'secure_field', 'denied', 'invalid_actions', 'invalid_authorization_wait', 'clipboard_conflict', 'clipboard_restore_failed', 'clipboard_unavailable', 'clipboard_format_unsupported', 'clipboard_too_large', 'foreground_receiver_unverified', 'file_chooser_delivery_uncertain', 'file_chooser_unverified', 'file_chooser_foreground_navigation_required', 'file_chooser_foreground_confirmation_required', 'root_not_granted', 'root_not_writable', 'file_access_unavailable', 'file_upload_uncertain', 'upload_commit_uncertain', 'destination_exists', 'hash_mismatch', 'file_access_cancelled', 'file_upload_expired', 'client_not_ready'];
 export const safeId = uuid;
 export function safeVersion(value) { return typeof value === 'string' && /^\d{1,5}\.\d{1,5}\.\d{1,5}(?:[-+][a-zA-Z0-9.-]{1,32})?$/.test(value) ? value : null; }
 export function safeBuild(value) {
@@ -28,7 +28,7 @@ export function safeConflict(value) {
 export function actionKinds(actions) {
   return (Array.isArray(actions) ? actions : []).slice(0, 10).map(action => ({
     type: pick(action?.type, ACTIONS) || 'unknown',
-    ...(action?.type === 'act_window' ? { action: pick(action.action?.type, ['click', 'double_click', 'open', 'move', 'drag', 'scroll', 'press', 'type', 'paste', 'focus_field']) || 'unknown' } : {}),
+    ...(action?.type === 'act_window' ? { action: pick(action.action?.type, ['click', 'double_click', 'open', 'move', 'drag', 'scroll', 'press', 'type', 'paste', 'focus_field', 'choose_file']) || 'unknown' } : {}),
   }));
 }
 export function resultDiagnostic(result) {
@@ -42,6 +42,9 @@ export function resultDiagnostic(result) {
     // sampled JS watcher state below; neither is used to rewrite delivery.
     native_input_monitor: safeNativeInputMonitor(error.details?.input_monitor),
     diagnostics: safeCallContext(result?.diagnostics),
+    phase_timing_ms: safePhaseTiming(result?.phase_timing_ms),
+    geometry: safeGeometry(error.details?.geometry ?? result?.diagnostics?.geometry),
+    effect_reconciliation: safeEffectReconciliation(result?.effect_reconciliation ?? error.details?.effect_reconciliation),
     recovery: safeRecovery(result?.recovery), task_continuation: safeTaskContinuation(result?.task_continuation),
     foreground_context: safeForegroundContext(result?.foreground_context), incident: safeIncident(result?.incident),
     native_outcomes: nativeOutcomeSummary(result?.native_outcomes),
@@ -52,7 +55,7 @@ export function resultDiagnostic(result) {
       return {
       type: pick(r?.type, ACTIONS) || 'unknown',
       route: pick(r.route || r.transaction?.route, ['background', 'foreground', 'accessibility', 'existing_background_pointer', 'ax_press', 'ax_open', 'ax_show_menu', 'native_pointer', 'native_keyboard', 'ax_selected_text']),
-      mechanism: pick(r.mechanism, ['AXPress', 'AXOpen', 'AXShowMenu', 'AXSelectedText', 'AXMenuItem', 'SLEventPostToPid', 'CGEventPostToPid', 'NSRunningApplicationActivate', 'NSWorkspaceActivate']),
+      mechanism: pick(r.mechanism, ['AXPress', 'AXOpen', 'AXShowMenu', 'AXSelectedText', 'AXMenuItem', 'SLEventPostToPid', 'CGEventPostToPid', 'NSRunningApplicationActivate', 'NSWorkspaceActivate', 'CGEventUnicode', 'CGEventKey', 'AXFileChooser', 'SLEventPostToPid:paste']),
       delivery_state: pick(r.execution?.delivery_state || r.delivery_state, ['not_sent', 'sent', 'partial', 'uncertain', 'partial_or_uncertain', 'unknown']),
       events_posted: count(r.execution?.events_posted),
       ax_actions_attempted: count(r.execution?.ax_actions_attempted ?? r.transaction?.ax_actions_attempted),
@@ -74,7 +77,7 @@ export function safeCallContext(value) {
   const available = monitor?.available ?? monitor?.monitor_available;
   return { action_index: count(value.action_index ?? value.failed_action_index),
     action_type: pick(value.action_type ?? value.failed_action_type, ACTIONS),
-    action_kind: pick(value.action_kind ?? value.failed_action_kind, ['click', 'double_click', 'open', 'move', 'drag', 'scroll', 'press', 'type', 'paste', 'focus_field']),
+    action_kind: pick(value.action_kind ?? value.failed_action_kind, ['click', 'double_click', 'open', 'move', 'drag', 'scroll', 'press', 'type', 'paste', 'focus_field', 'choose_file']),
     interaction_mode: pick(value.interaction_mode, ['foreground', 'background', 'observe']),
     interaction_policy: pick(value.interaction_policy, ['background_only', 'background_preferred', 'foreground_allowed']),
     conflict: safeConflict(value.conflict || value.takeover?.conflict),
@@ -82,6 +85,7 @@ export function safeCallContext(value) {
       .slice(0, 10).map(target => ({ pid: positive(target?.pid), window_id: positive(target?.window_id) })),
     observed_events: count(value.takeover?.observed_events), ignored_unrelated_events: count(value.takeover?.ignored_unrelated_events),
     input_message_sampling: pick(value.takeover?.input_message_sampling, ['native_rate_limited']),
+    geometry: safeGeometry(value.geometry),
     monitor_available: typeof available === 'boolean' ? available : null,
     monitor_failure_reason: pick(monitor?.reason ?? monitor?.monitor_failure_reason, MONITOR_REASONS),
     tap_location: pick(monitor?.tap_location, TAP_LOCATIONS),
@@ -102,6 +106,7 @@ export function interactionPolicy(value) {
 }
 export function foregroundActions(actions) {
   return actions.some(a => ['click', 'double_click', 'move', 'drag', 'scroll', 'keypress', 'focus_app'].includes(a?.type)
+    || a?.type === 'act_window' && a.action?.type === 'press' && a.action.delivery_mode === 'foreground'
     || a?.type === 'type' && a.delivery_mode === 'foreground');
 }
 
@@ -135,7 +140,7 @@ export function safeIncident(value) {
     automatic_replay_allowed: typeof value.automatic_replay_allowed === 'boolean' ? value.automatic_replay_allowed : null,
     action_sequence: (Array.isArray(value.action_sequence) ? value.action_sequence : []).slice(0, 10).map(step => ({
       index: count(step?.index), type: pick(step?.type, ACTIONS),
-      action_kind: pick(step?.action_kind, ['click', 'double_click', 'open', 'move', 'drag', 'scroll', 'press', 'type', 'paste', 'focus_field']),
+      action_kind: pick(step?.action_kind, ['click', 'double_click', 'open', 'move', 'drag', 'scroll', 'press', 'type', 'paste', 'focus_field', 'choose_file']),
       status: pick(step?.status, ['ok', 'error', 'paused', 'blocked_by_policy', 'not_sent', 'unknown', 'completed', 'failed', 'not_executed']),
       error_code: pick(step?.error_code, ERROR_CODES),
       route: pick(step?.route, ['background', 'foreground', 'accessibility', 'existing_background_pointer', 'ax_press', 'ax_open', 'ax_show_menu', 'native_pointer', 'native_keyboard', 'ax_selected_text']),
@@ -167,9 +172,9 @@ export function safeForegroundContext(value) {
       automatic: typeof value.restoration?.automatic === 'boolean' ? value.restoration.automatic : null } };
 }
 
-const OUTCOME_METHODS = ['request_permission', 'semantic_action', 'semantic_set_value', 'semantic_type_text',
+const OUTCOME_METHODS = ['foreground_window_key', 'request_permission', 'semantic_action', 'semantic_set_value', 'semantic_type_text',
   'activate_app', 'launch_app', 'mouse', 'fixture_pointer_compare', 'background_mouse', 'background_scroll',
-  'background_key', 'background_type_text', 'background_paste', 'scroll', 'type_text', 'key', 'unknown'];
+  'background_key', 'background_type_text', 'background_paste', 'scroll', 'type_text', 'key', 'foreground_type_text', 'foreground_text_receiver', 'choose_file', 'background_choose_file', 'unknown'];
 const bool = value => typeof value === 'boolean' ? value : null;
 export function safeNativeOutcomes(value, { includeBundle = false } = {}) {
   if (!Array.isArray(value)) return null;
@@ -194,4 +199,34 @@ function nativeOutcomeSummary(value) {
   return { count: outcomes.length, awaiting_native: outcomes.filter(outcome => outcome.state === 'awaiting_native').length,
     mutation_blocked: outcomes.filter(outcome => outcome.mutation_blocked === true).length,
     native_request_ids: outcomes.map(outcome => outcome.native_request_id).filter(id => id !== null).slice(0, 64) };
+}
+
+// Durations are independently measured, inclusive phases; they are not additive
+// CPU accounting and dispatch_roundtrip includes client work and runtime waits.
+export function safePhaseTiming(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const out = {};
+  for (const key of ['helper_total', 'foreground_identity', 'execution', 'screenshot', 'total', 'authorization_wait']) {
+    if (Number.isFinite(value[key]) && value[key] >= 0 && value[key] <= 86_400_000) out[key] = value[key];
+  }
+  return Object.keys(out).length ? out : null;
+}
+export function safeGeometry(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const number = n => Number.isFinite(n) && Math.abs(n) <= 1e7 ? n : null;
+  const rect = v => v && typeof v === 'object' && !Array.isArray(v) ? Object.fromEntries(
+    ['x', 'y', 'w', 'h', 'width', 'height'].filter(k => v[k] !== undefined).map(k => [k, number(v[k])])) : null;
+  return { expected: rect(value.expected), actual: rect(value.actual), window_bounds: rect(value.window_bounds), capture_bounds: rect(value.capture_bounds),
+    expected_frame: rect(value.expected_frame), capture_frame: rect(value.capture_frame), target_frame: rect(value.target_frame),
+    pixels: value.pixels && typeof value.pixels === 'object' && !Array.isArray(value.pixels) ? { width: number(value.pixels.width), height: number(value.pixels.height), scale: number(value.pixels.scale) } : null,
+    framing_verified: typeof value.framing_verified === 'boolean' ? value.framing_verified : null,
+    image_width: number(value.image_width), image_height: number(value.image_height), scale: number(value.scale),
+    pid: positive(value.pid), window_id: positive(value.window_id), parent_window_id: positive(value.parent_window_id),
+    is_sheet: typeof value.is_sheet === 'boolean' ? value.is_sheet : null };
+}
+export function safeEffectReconciliation(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  return { state: pick(value.state, ['unknown', 'not_sent', 'requires_observation', 'observed_changed', 'observed_unchanged']),
+    read_only: value.read_only === true, automatic_replay_allowed: false,
+    requires_fresh_observation: typeof value.requires_fresh_observation === 'boolean' ? value.requires_fresh_observation : null };
 }

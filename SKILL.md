@@ -1,6 +1,6 @@
 ---
 name: computer-remote
-version: 0.1.2
+version: 0.1.3
 description: >-
   Drive the owner's Mac directly: take screenshots, click, double-click, drag,
   scroll, type text, press shortcuts, switch apps and list running apps through
@@ -47,7 +47,8 @@ dependencies: []
 
 Use the paired OpenMax Computer Use menu-bar client through `scripts/computer.js`.
 
-**Compatibility:** gateway 0.1.2 pairs with desktop 0.1.3 through the
+**Compatibility:** gateway 0.1.3 pairs with desktop 0.1.7 for the new issue #4
+features. Existing operations remain capability-negotiated through the
 advertised action and policy capabilities. Inspect `devices` and `capabilities`; an installed
 version or successful dispatch does not establish live effect acceptance.
 An offline device can report a stale client version and omits live pause/permission
@@ -167,6 +168,69 @@ call/session IDs, UTC start/end/duration and advertised client build. Unknown
 ownership/cleanup remains unknown; neither an `ok` dispatch nor idle status proves
 successful effects or completed native cleanup.
 
+## Operation history: reference before repeating a workflow
+
+When a similar task recurs and the current context does not already establish a
+working method, consult the authenticated history before planning input:
+
+```bash
+node "$C" history --device DEVICE_ID --app com.tencent.xinWeChat --action type --status ok --limit 20
+node "$C" history --device DEVICE_ID --call CALL_OR_HISTORY_ID
+```
+
+History records the action-kind sequence, explicit interaction policy and text
+delivery mode, safe receipt routes/mechanisms, status, delivery/cleanup flags and
+latency metadata. Receipt sequences are retained separately; do not assume each
+receipt index matches the requested action index. The gateway stores action calls and logical file outcomes: roots/list/stat,
+upload-begin failures, and upload-commit/abort results (`--action file_upload`).
+Read/chunk traffic is excluded to avoid flooding the history. File records contain
+no paths, root IDs, source/upload IDs or bytes. Signed control intents and task
+descriptions are excluded. It never
+stores typed text, key characters, clipboard contents, screenshots, titles,
+paths/URLs, coordinates, handles or observation tokens. App bundle IDs are exact
+application identities, not free-form labels.
+
+Use the history to select a method to investigate, then bind and observe the
+current exact target afresh. Every record is `effect_verified:false`,
+`automatic_replay_allowed:false`, `requires_fresh_observation:true`. An `ok`
+receipt is not proof of an actual UI effect, current authorization, current
+foreground ownership, a cleared Stop, completed late cleanup or a reusable input
+plan. Never replay an old call, suffix or uncertain mutation from history; it
+contains reference IDs, not executable authority. Failed/uncertain records are
+useful evidence for avoiding the same unsafe route, not permission to bypass it.
+
+`GET /v1/history` uses the same loopback token/proxy checks as execute and requires
+a currently paired device selection. Filters are exact `device`, `app`, `action`,
+`status`, `call_id`; `limit` defaults to 20 and is bounded to 1..100. The managed
+store is under the configured component data directory in `operation-history/`
+(mode 0700), `calls.json` (0600). It retains at most 1000 calls per device, 4000
+in total and 8 MiB, with a 30-day TTL. Expired records are excluded immediately
+from queries and purged on startup, query/new calls or hourly maintenance. Only
+these managed records rotate. Unsafe permissions,
+symlinks, unexpected replacement or corrupt schema disable history and preserve
+the existing file; calls may still execute with `history.persisted:false`.
+History does not silently repair or overwrite an unsafe store. Existing execution
+phase timings exclude the subsequent history write; `history.persistence_ms` in
+the current successful response reports that added persistence cost.
+
+## Permission probes and timing
+
+Ordinary new-client requests return missing permission immediately. To explicitly
+wait for owner-local authorization, pass `authorization_wait_ms` (integer 0..60000)
+in the `act` object. An explicit value requires `authorization_probe_v1` at the
+gateway and reconnect boundary; it is not silently dropped for an older client.
+Waiting is read-only and does not grant permission or replay an input.
+
+`gateway_timing_ms.dispatch_roundtrip` includes transport, client execution and
+client/runtime waits; it is not pure Mac CPU time or pure network time. Other
+gateway phases are validation, result processing and total. Client
+`phase_timing_ms` reports inclusive helper, foreground identity, authorization,
+execution, screenshot and total durations; overlapping phases must not be added
+together. Logs retain bounded numeric metadata, never typed text, paths or image
+content. Use the existing local `/v1/health` endpoint for liveness rather than an
+extra screenshot/observe; a health check never replaces the fresh observation
+needed before input.
+
 ## Default: bind → observe → act → observe
 
 Use exact-window operations for normal app work. Read
@@ -211,9 +275,10 @@ observation for each `act_window`.
 | `move` | `x,y` | Targeted native pointer event; do not promise true hover or a moved hardware cursor. |
 | `drag` | `x,y,to_x,to_y,button?` | Targeted native press/drag/release. |
 | `scroll` | `x,y,delta_x?,delta_y?` | Targeted native wheel events; at least one delta must be nonzero. No general AX reveal/scroll adaptation is promised. |
-| `press` | `key` | E.g. `enter` or `cmd+a`; guarded keyboard route, with supported menu equivalents using AX. |
+| `press` | `key,delivery_mode?` | Default/`auto` uses the guarded background key route. Explicit `foreground` requires `foreground_window_key_v1` and an already-front exact observed window; no activation or fallback. |
 | `type` | `text` | Insert into the proven focused text receiver: read-only AXSelectedText preparation first where eligible, otherwise native Unicode keys only before any mutation attempt. Terminal grids skip the AX insertion route. |
-| `paste` | `text` | Explicit plain-text clipboard transaction. Never choose it as an automatic text-input fallback. |
+| `paste` | `text` | Explicit clipboard transaction with bounded supported-format snapshot and restoration. Never choose it as an automatic text-input fallback. |
+| `choose_file` | `root_id,relative_path` | Advance one stage of selecting an explicitly requested existing granted file in an exact native Open panel. Requires `background_window_file_chooser`; observe afresh between stages. No Save/authorization dialog or arbitrary host path. |
 
 The schema also names `focus_field`, but the normal candidate does not compile
 or advertise its experimental capability. Do not call it unless a separately
@@ -223,6 +288,33 @@ Popup/combo/menu-button controls, existing menu contents, dialogs and secure
 fields are not made generally clickable by the AX-first route. If the runtime
 refuses them, stop and report the unsupported intent. A screenshot coordinate
 may be executed through AX; observing pixels does not force synthetic input.
+
+For an explicitly selected foreground shortcut, use a fresh bound `act_window`
+`press` with `delivery_mode:"foreground"`. This keeps the observed exact-window
+identity through native checks before each key-down, including modifier keys.
+It uses foreground conflict monitoring, refuses `background_only`, and never
+falls back from another attempted key route. A successful release receipt is
+not proof that the app acted; observe the result separately.
+
+For `choose_file`, a `file_chooser_foreground_navigation_required` refusal is
+confirmed zero input. Do not repeat the chooser against the same scene. If the
+current policy permits foreground work, explicitly focus the proven target,
+observe it afresh, and plan a separate bound `press` for `cmd+shift+g` with
+`delivery_mode:"foreground"`. Confirm that the standard navigation sheet actually opened, then
+observe and plan the next NEW chooser stage. Preserve the user's newer foreground
+choice and restore the previous app only after fresh admission. The chooser never
+posts global navigation keys beneath a background action, and an anonymous child
+dialog is not sufficient authority to type a path. `background_only` tasks retain
+the refusal. This is not an automatic retry or activation sequence.
+
+An already exact GoTo path can return
+`file_chooser_foreground_confirmation_required` with zero input. Prepare the
+foreground explicitly, observe afresh, and separately activate the observed
+matching full-path suggestion; verify the resulting file list before continuing.
+AXConfirm can merely end editing, and Return did not navigate in live validation.
+Do not replay either input or infer navigation from its receipt. If a file is
+already visibly selected but complete path metadata is unavailable, diagnose the
+read-only scene rather than reopening GoTo or accepting a basename match.
 
 ## Receipts, refusal and user control
 
@@ -285,6 +377,10 @@ The owner grants directories once in local client settings; the agent then uses
 `files roots`, `files list` and `files pull` without asking them to select each
 file. Screen/app grants do not grant file access. Stop on missing/revoked access,
 Pause or transfer failure; do not bypass through direct filesystem access.
+Explicit uploads use `files push SOURCE --root ROOT_ID --path RELATIVE_PATH`,
+require `file_transfer_write_v1` and a locally authorized WRITE root. Legacy read
+grants stay read-only. Uploads never overwrite existing files or execute them;
+a lost commit acknowledgement requires read-only reconciliation, not retry.
 
 ## Pairing and data safety
 

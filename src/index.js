@@ -10,6 +10,7 @@ import { DeviceStore, PairingCodes, FailLimiter, ensureDataDir } from './lib/sto
 import { Hub } from './lib/hub.js';
 import { createDeviceLane } from './lib/device-lane.js';
 import { createAgentLane } from './lib/agent-lane.js';
+import { OperationHistory } from './lib/history.js';
 
 const ts = () => new Date().toISOString();
 const log = {
@@ -48,7 +49,11 @@ async function main() {
   const token = loadOrCreateToken(cfg.dataDir);
 
   const device = createDeviceLane({ cfg, store, codes, limiter, hub, log });
-  const agent = createAgentLane({ cfg, store, codes, hub, token, log });
+  const history = new OperationHistory(cfg.dataDir);
+  if (history.error) log.error(`history disabled: ${history.error}`);
+  const historyMaintenance = setInterval(() => history.prune(), 60 * 60_000);
+  historyMaintenance.unref();
+  const agent = createAgentLane({ cfg, store, codes, hub, token, log, history });
   const devicePort = await listen(device.server, cfg.devicePort, cfg.host);
   const agentPort = await listen(agent.server, cfg.agentPort, cfg.host);
   // Recorded so the CLI finds a non-default agent port without extra config.

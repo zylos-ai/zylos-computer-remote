@@ -5,6 +5,8 @@
  *
  *   computer.js pair-code [--name NAME]          one-shot pairing code (10 min)
  *   computer.js devices                          paired Macs, online / last seen
+ *   computer.js health                           gateway liveness only; no screenshot/input
+ *   computer.js history [--device ID] [--app BUNDLE] [--action KIND] [--status STATUS] [--limit 20] [--call ID]
  *   computer.js screenshot [--device ID] [--app BUNDLE]
  *   computer.js act '<json>' [--device ID] [--app BUNDLE] [--no-screenshot] [--allow-foreground]
  *        <json> = [actions...]  or  {"actions":[...], "target_app"?, "task_hint"?, "screenshot_after"?}
@@ -13,6 +15,7 @@
  *   computer.js files roots [--device ID]         locally authorized file roots
  *   computer.js files list [PATH] --root ID [--device ID]
  *   computer.js files pull PATH --root ID --output PATH [--device ID]
+ *   computer.js files push SOURCE --root ID --path RELATIVE_PATH [--device ID]
  *   computer.js unpair <device_id>
  *
  * Output is JSON on stdout. Screenshots are saved to a private temp file
@@ -27,6 +30,8 @@ import { dataDir } from '../src/lib/config.js';
 import { buildBatchParams, interpretExecute } from '../src/lib/actions.js';
 import { foregroundActions } from '../src/lib/diagnostics.js';
 import { pullFile } from './file-pull.js';
+import { pushFile } from './file-push.js';
+import { validateHistoryQuery } from '../src/lib/history.js';
 
 export const CALL_TIMEOUT_MS = 120_000;
 // The service gives up on the device at 120s; wait slightly longer so its
@@ -81,6 +86,11 @@ export function parseArgs(argv) {
     else if (a === '--name') opts.name = argv[++i];
     else if (a === '--root') opts.root = argv[++i];
     else if (a === '--output') opts.output = argv[++i];
+    else if (a === '--path') opts.path = argv[++i];
+    else if (a === '--action') opts.action = argv[++i];
+    else if (a === '--status') opts.status = argv[++i];
+    else if (a === '--limit') opts.limit = argv[++i];
+    else if (a === '--call') opts.callId = argv[++i];
     else if (a === '--hint') opts.hint = argv[++i];
     else if (a === '--no-screenshot') opts.noShot = true;
     else if (a === '--allow-foreground') opts.allowForeground = true;
@@ -118,6 +128,13 @@ const COMMANDS = {
     return { ...r, instructions: 'In the Coco Computer Use menu: Server URL = the public base (e.g. https://zylos101.coco.site/computer-remote), code = above, then "Pair this Mac".' };
   },
   devices: async () => call('GET', '/v1/devices'),
+  health: async () => call('GET', '/v1/health'),
+  history: async o => {
+    const search = new URLSearchParams();
+    for (const [key, value] of Object.entries({ device: o.device, app: o.app, action: o.action, status: o.status, limit: o.limit, call_id: o.callId })) if (value !== undefined) search.set(key,value);
+    validateHistoryQuery(search);
+    return call('GET', `/v1/history?${search}`);
+  },
   screenshot: async (o) => {
     const params = { actions: [{ type: 'screenshot' }], screenshot_after: false };
     if (o.app) params.target_app = o.app;
@@ -143,9 +160,10 @@ const COMMANDS = {
     };
     const op = o._[1];
     if (op === 'roots') return request({ op });
-    if (!o.root) throw new Error('files list/pull requires --root ID');
+    if (!o.root) throw new Error('files list/pull/push requires --root ID');
     if (op === 'list') return request({ op, root_id: o.root, relative_path: o._[2] || '' });
-    if (op !== 'pull' || !o._[2]) throw new Error('Use files roots, files list [PATH], or files pull PATH --root ID --output PATH');
+    if (op === 'push') return pushFile({ request, rootId: o.root, source: o._[2], relativePath: o.path, onProgress: ({ sent, size }) => { console.error(`File upload: ${sent}/${size} bytes`); } });
+    if (op !== 'pull' || !o._[2]) throw new Error('Use files roots, files list [PATH], files pull PATH --root ID --output PATH, or files push SOURCE --root ID --path RELATIVE_PATH');
     let lastBytes = 0; let lastTime = 0;
     return pullFile({ request, rootId: o.root, relativePath: o._[2], output: o.output, onProgress: ({ received, size }) => {
       const now = Date.now();

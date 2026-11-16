@@ -46,6 +46,46 @@ test('preferred default rejects unqualified clients before any prefix and forwar
   } finally { dev.close(); await svc.stop(); }
 });
 
+test('bound foreground keys are globally guarded and separately capability-gated before dispatch', async () => {
+  const svc = await startService(); const dev = new SimDevice({ baseURL: svc.deviceURL });
+  const caps = ['app_window_handles_v1','window_observation_v1','window_actions_v1',BACKGROUND_PREFERRED_POLICY];
+  const action = { type: 'act_window', handle: 'owned-handle', observation_id: 'fresh-observation',
+    action: { type: 'press', key: 'cmd+shift+g', delivery_mode: 'foreground' } };
+  try {
+    await dev.pair((await cli(svc, ['pair-code'])).json.code); await dev.connect({ capabilities: caps });
+    const before = dev.requests.length;
+    const strict = await execute(svc, dev, { actions: [action], interaction_policy: 'background_only' });
+    assert.equal(strict.json.status_code, 409);
+    assert.equal(strict.json.body.error.code, 'foreground_disallowed');
+    const missing = await execute(svc, dev, { actions: [action] });
+    assert.equal(missing.json.status_code, 426);
+    assert.deepEqual(missing.json.body.error.missing_capabilities, ['foreground_window_key_v1']);
+    assert.equal(dev.requests.length, before);
+    dev.close(); await dev.closed; await dev.connect({ capabilities: [...caps,'foreground_window_key_v1'] });
+    const r = await execute(svc, dev, { actions: [action] });
+    assert.equal(r.json.status_code, 200);
+    assert.equal(dev.requests.length, before + 1);
+    assert.deepEqual(dev.requests.at(-1).actions, [action]);
+    assert.ok(dev.requests.at(-1).required_capabilities.includes('foreground_window_key_v1'));
+    assert.equal(dev.requests.at(-1).required_capabilities.includes('background_window_key'), false);
+  } finally { dev.close(); await svc.stop(); }
+});
+
+test('replacement connections cannot inherit foreground bound-key capability', async () => {
+  const hub = new Hub({ callTimeoutMs: 20 }, { info() {} }); let sends = 0;
+  const conn = () => new DeviceConn({ readyState: 1, send() { sends++; }, close() {}, terminate() {} }, 'd');
+  const base = ['window_actions_v1','app_window_handles_v1','window_observation_v1'];
+  const admitted = conn(); admitted.capabilities = [...base,'foreground_window_key_v1']; hub.register(admitted);
+  const replacement = conn(); replacement.capabilities = base; hub.register(replacement);
+  const r = await hub.dispatch('d', { call_id: 'bound-key', interaction_policy: 'foreground_allowed',
+    required_capabilities: ['foreground_window_key_v1'], actions: [{ type: 'act_window', handle: 'h', observation_id: 'o',
+      action: { type: 'press', key: 'cmd+shift+g', delivery_mode: 'foreground' } }] });
+  assert.equal(r.error, 'capability_unavailable');
+  assert.deepEqual(r.missing_capabilities, ['foreground_window_key_v1']);
+  assert.equal(r.dispatch_state, 'not_sent');
+  assert.equal(sends, 0);
+});
+
 test('Hub rechecks preferred policy on a replacement connection without trusting admission-time caps', async () => {
   const hub = new Hub({ callTimeoutMs: 20 }, { info() {} }); let sends = 0;
   const conn = new DeviceConn({ readyState: 1, send() { sends++; }, close() {}, terminate() {} }, 'd');
