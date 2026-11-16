@@ -233,3 +233,10 @@ test('explicit file navigation refusal remains identifiable without leaking path
   assert.equal(diagnostic.error_code, 'file_chooser_foreground_navigation_required');
   assert.equal(JSON.stringify(diagnostic).includes('/private/owner/path'), false);
 });
+
+
+test('exact navigation confirmation refusal remains identifiable without leaking path', () => {
+  const diagnostic = resultDiagnostic({ status: 'error', error: { code: 'file_chooser_foreground_confirmation_required', message: '/private/owner/path sensitive' } });
+  assert.equal(diagnostic.error_code, 'file_chooser_foreground_confirmation_required');
+  assert.equal(JSON.stringify(diagnostic).includes('/private/owner/path'), false);
+});

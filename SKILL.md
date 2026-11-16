@@ -300,6 +300,15 @@ posts global navigation keys beneath a background action, and an anonymous child
 dialog is not sufficient authority to type a path. `background_only` tasks retain
 the refusal. This is not an automatic retry or activation sequence.
 
+An already exact GoTo path can return
+`file_chooser_foreground_confirmation_required` with zero input. Prepare the
+foreground explicitly, observe afresh, and separately activate the observed
+matching full-path suggestion; verify the resulting file list before continuing.
+AXConfirm can merely end editing, and Return did not navigate in live validation.
+Do not replay either input or infer navigation from its receipt. If a file is
+already visibly selected but complete path metadata is unavailable, diagnose the
+read-only scene rather than reopening GoTo or accepting a basename match.
+
 ## Receipts, refusal and user control
 
 - Inspect `mechanism`, `transaction.route`, compatibility stage diagnostics and
