@@ -1,5 +1,14 @@
 # Changelog
 
+## [0.1.2] - 2026-11-16
+
+- Update `ws` to `^8.20.1` and refresh the lockfile to fix
+  [GHSA-58qx-3vcg-4xpx](https://github.com/advisories/GHSA-58qx-3vcg-4xpx),
+  which could disclose uninitialized memory when sending TypedArray close reasons.
+- Add a loopback regression test verifying the exact initialized byte content of
+  a TypedArray close reason or its explicit byte view when wider TypedArrays
+  are rejected. Desktop 0.1.3 compatibility is unchanged.
+
 ## [0.1.1] - 2026-11-12
 
 - Pair with OpenMax Computer Use desktop 0.1.3: background-first agent planning

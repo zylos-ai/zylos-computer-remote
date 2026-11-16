@@ -41,9 +41,10 @@ old clients are refused before dispatch. The gateway never retries uncertain
 writes. See `SKILL.md` for target identity, foreground-resource yield, recovery,
 incident reporting and actual-effect verification rules.
 
-This gateway source patch is version **0.1.1**, paired with desktop **0.1.3**.
+This gateway source patch is version **0.1.2**, paired with desktop **0.1.3**.
 `background_preferred_policy_v1` is required for preferred calls; protocol support
-is not a blanket claim of per-app effect acceptance. Gateway 0.1.1 can be shipped
-as a compatibility source update with the desktop release; a separate GitHub
-Release is not required. OS privacy/Keychain grants stay owner-local, and user
-Pause/Stop is never automatically resumed.
+is not a blanket claim of per-app effect acceptance. Gateway 0.1.2 updates `ws`
+to a patched version for
+[GHSA-58qx-3vcg-4xpx](https://github.com/advisories/GHSA-58qx-3vcg-4xpx).
+OS privacy/Keychain grants stay owner-local, and user Pause/Stop is never
+automatically resumed.
