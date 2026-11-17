@@ -13,7 +13,7 @@ test('actual isolated Controller observes selected backend through gateway and r
   const target={bundle_id:'owned.capture.fixture',pid:123,window_id:456};
   const identity={...target,process_start_identity:'fixture-birth',window_identity:'fixture-birth:456',geometry:{x:10,y:20,width:2,height:1},scale:1,pointer_coordinate_contract:'window_points_v1'};
   const nativeCaps=['app_window_handles_v1','window_observation_v1','exact_window_capture_backend_v1'];
-  const helper=new EventEmitter();helper.info={capabilities:[...nativeCaps]};const calls=[];let loseCapability=false;
+  const helper=new EventEmitter();helper.info={capabilities:[...nativeCaps]};const calls=[];let loseCapability=false,captureFailure=false;
   helper.request=async(method,params={})=>{
     calls.push({method,params:structuredClone(params)});
     if(method==='apps') return {frontmost:target.bundle_id,apps:[{...target,active:true}]};
@@ -21,6 +21,7 @@ test('actual isolated Controller observes selected backend through gateway and r
     if(method==='window_identity') return structuredClone(identity);
     if(method==='semantic_snapshot') {if(loseCapability)helper.info.capabilities=[];return {nodes:[],complete:true};}
     if(method==='capture_window') {
+      if(captureFailure) throw Object.assign(new Error('Exact window capture pixels do not match native frame'),{code:'capture_geometry_mismatch',details:{capture_geometry:{stage:'native_candidate',expected_frame:{...identity.geometry,private_path:'discard'},pixels:{width:3,height:2,scale:1,private_path:'discard'},private_message:'discard'},capture_selection:{backend:'screencapturekit',requested_backend:'screencapturekit',selection_mode:'explicit',attempts:[{backend:'screencapturekit',status:'failed',code:'capture_geometry_mismatch',elapsed_ms:1}]}}});
       assert.equal(params.capture_backend,'screencapturekit');assert.equal(params.window_id,456);
       const metadata={backend:'screencapturekit',requested_backend:'screencapturekit',selection_mode:'explicit',on_current_space:true,
         coordinate_frame_proof:'same_sample_complete_full_content_rect_unit_content_scale',space_membership_source:'windowserver_per_window_display_space',
@@ -44,7 +45,8 @@ test('actual isolated Controller observes selected backend through gateway and r
     assert.equal(observed.json.observation.visual_actionable,true);assert.equal(observed.json.observation.observation_recovery.max_attempts,1);
     assert.deepEqual(observed.json.observation.capture_metadata,observed.json.observation.screenshot.capture_metadata);
     assert.equal(JSON.stringify(observed.json).includes('private_payload'),false);assert.equal(calls.filter(c=>c.method==='capture_window').length,1);
+    captureFailure=true;const frameRefused=await act([selected]);assert.equal(frameRefused.code,0,JSON.stringify(frameRefused.json));assert.equal(frameRefused.json.observation.observation_id,null);assert.equal(frameRefused.json.observation.screenshot,undefined);assert.deepEqual(frameRefused.json.observation.screenshot_error.capture_geometry.pixels,{width:3,height:2,scale:1});assert.equal(JSON.stringify(frameRefused.json).includes('private_'),false);captureFailure=false;
     loseCapability=true;const refused=await act([selected]);assert.equal(refused.code,2);assert.equal(refused.json.error.code,'unsupported_capability');
-    assert.equal(calls.filter(c=>c.method==='capture_window').length,1,'helper restart/capability loss cannot dispatch another capture');
+    assert.equal(calls.filter(c=>c.method==='capture_window').length,2,'helper restart/capability loss cannot dispatch another capture');
   } finally {controller?.gateway?.stop();await svc.stop();}
 });

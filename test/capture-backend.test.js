@@ -62,8 +62,8 @@ test('real service and CLI preserve finite selection/metadata and refuse old cli
     const before=device.requests.length;
     const invalid=await postJSON(svc.agentURL+'/v1/execute',{action:'computer.batch',params:{actions:[{...selected,capture_backend:'auto'}],screenshot_after:false}},{'X-Computer-Remote-Token':svc.token()});assert.equal(invalid.json.status_code,400);assert.equal(device.requests.length,before);
     device.respond=()=>body('screencapture_cli');const mismatch=await cli(svc,['act',JSON.stringify([selected]),'--no-screenshot']);assert.equal(mismatch.code,1);assert.equal(mismatch.json.code,'capture_failed');
-    device.respond=()=>({status:'error',executed:0,error:{code:'permission_missing',message:'Capture permission revoked',details:{private_payload:'discard',capture_selection:{backend:'screencapturekit',requested_backend:'screencapturekit',selection_mode:'explicit',attempts:[{backend:'screencapturekit',status:'failed',code:'permission_missing',elapsed_ms:2,private_payload:'discard'}]}}}});
-    const terminal=await cli(svc,['act',JSON.stringify([selected]),'--no-screenshot']);assert.equal(terminal.code,2);assert.equal(terminal.json.error.code,'permission_missing');assert.equal(JSON.stringify(terminal.json).includes('private_payload'),false);
+    device.respond=()=>({status:'error',executed:0,error:{code:'permission_missing',message:'Capture permission revoked',details:{capture_geometry:geometryDiagnostic(),sck_sample:sampleDiagnostic(),private_payload:'discard',capture_selection:{backend:'screencapturekit',requested_backend:'screencapturekit',selection_mode:'explicit',attempts:[{backend:'screencapturekit',status:'failed',code:'permission_missing',elapsed_ms:2,private_payload:'discard'}]}}}});
+    const terminal=await cli(svc,['act',JSON.stringify([selected]),'--no-screenshot']);assert.equal(terminal.code,2);assert.equal(terminal.json.error.code,'permission_missing');assert.equal(terminal.json.error.details.capture_geometry.pixels.height,1000);assert.equal(terminal.json.error.details.sck_sample.status_raw,0);assert.equal(JSON.stringify(terminal.json).includes('private_'),false);
   } finally {device.close();await svc.stop();}
 });
 
@@ -73,4 +73,30 @@ test('terminal native capture error roundtrip sanitizes top-level routing detail
   const out=interpretExecute(data,{captureBackend:'screencapturekit',save:()=>{saved++;}});
   assert.equal(out.error.code,'permission_missing');assert.equal(out.error.details.capture_selection.attempts[0].code,'permission_missing');assert.equal(JSON.stringify(out).includes('private_payload'),false);assert.equal(saved,0);
   assert.throws(()=>interpretExecute(data,{captureBackend:'screencapture_cli'}));
+});
+
+function geometryDiagnostic() {return {stage:'native_candidate',expected_frame:{x:10,y:20,width:880,height:448,private_path:'discard'},pixels:{width:1760,height:1000,scale:2,private_path:'discard'},private_message:'discard'};}
+function sampleDiagnostic() {return {sample_valid:true,data_ready:true,image_buffer_present:true,sample_count:1,attachment_state:'fields_read',attachment_count:1,dictionary_count:4,known_fields:{status:'number',scale_factor:'number',content_scale:'number',content_rect:'absent',private_key:'discard'},status_raw:0,private_dictionary:'discard'};}
+test('CLI preserves only bounded native geometry and known sample fields on observation and terminal errors',()=>{
+  let saves=0;const save=()=>{saves++;};
+  const selection={backend:'screencapturekit',requested_backend:'screencapturekit',selection_mode:'explicit',attempts:[{backend:'screencapturekit',status:'failed',code:'capture_failed',elapsed_ms:1}]};
+  const b={status:'ok',observation:{capture_metadata:null,screenshot:null,screenshot_error:{code:'capture_failed',capture_geometry:geometryDiagnostic(),sck_sample:sampleDiagnostic(),capture_selection:selection}}};
+  const observed=interpretExecute({status_code:200,body:b},{captureBackend:'screencapturekit',save});
+  assert.equal(observed.observation.screenshot_error.capture_geometry.pixels.height,1000);
+  assert.equal(observed.observation.screenshot_error.sck_sample.status_raw,0);assert.equal(JSON.stringify(observed).includes('private_'),false);
+  const terminal={status_code:403,body:{status:'error',error:{code:'permission_missing',message:'capture refused',details:{capture_selection:selection,capture_geometry:geometryDiagnostic(),sck_sample:sampleDiagnostic(),private_payload:'discard'}}}};
+  const out=interpretExecute(terminal,{captureBackend:'screencapturekit',save});
+  assert.equal(out.error.details.capture_geometry.pixels.scale,2);assert.equal(out.error.details.sck_sample.known_fields.content_rect,'absent');assert.equal(JSON.stringify(out).includes('private_'),false);
+  for(const mutate of [d=>{d.capture_geometry.pixels.scale=Infinity;},d=>{d.capture_geometry.expected_frame.x='PRIVATE_PATH';},d=>{d.sck_sample.attachment_count=1e8;},d=>{d.sck_sample.status_raw=99;}]) {
+    const bad=structuredClone(terminal);mutate(bad.body.error.details);assert.throws(()=>interpretExecute(bad,{captureBackend:'screencapturekit',save}));
+  }
+  assert.equal(saves,0,'failure diagnostics never save a raster');
+});
+test('automatic fallback attempt metadata retains bounded failure diagnostics and strips native payloads',()=>{
+  const b=body('screencapture_cli');
+  const metadata={...proof('screencapture_cli'),requested_backend:null,selection_mode:'automatic',attempts:[{backend:'screencapturekit',status:'failed',code:'capture_failed',elapsed_ms:3,geometry:{sck_sample:sampleDiagnostic(),private_payload:'discard'}},{backend:'screencapture_cli',status:'captured',elapsed_ms:4}]};
+  b.observation.capture_metadata=metadata;b.observation.screenshot.capture_metadata=metadata;
+  const out=interpretExecute({status_code:200,body:b},{save:()=>'/private/fixture'});
+  assert.equal(out.observation.capture_metadata.attempts[0].capture_diagnostics.sck_sample.status_raw,0);
+  assert.equal(JSON.stringify(out.observation.capture_metadata).includes('private_'),false);
 });

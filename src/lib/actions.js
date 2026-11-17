@@ -1,4 +1,4 @@
-import { exactCaptureMetadata, exactCaptureFailure } from './exact-capture-metadata.js';
+import { exactCaptureMetadata, exactCaptureFailure, exactCaptureDiagnostics } from './exact-capture-metadata.js';
 // Agent-side action normalization and result interpretation. Copied (not
 // imported) from zylos-openmax-computer-use src/cli/computer.js so both
 // surfaces accept the same shapes: wire-protocol §6 actions pass through, and
@@ -342,7 +342,7 @@ export function interpretExecute(data, { save = saveScreenshot, captureBackend }
   if (body.frontmost_app) out.frontmost_app = body.frontmost_app;
   if (body.error && typeof body.error === 'object') {
     const captureSelection = exactCaptureFailure(body.error.details?.capture_selection, captureBackend);
-    out.error = captureSelection ? { code: body.error.code, message: String(body.error.message || body.error.code).slice(0, 500), details: { capture_selection: captureSelection } } : body.error;
+    out.error = captureSelection ? { code: body.error.code, message: String(body.error.message || body.error.code).slice(0, 500), details: { capture_selection: captureSelection, ...exactCaptureDiagnostics(body.error.details) } } : body.error;
   }
   else if (body.message) out.error = { code: status, message: body.message };
   if (Array.isArray(body.apps)) out.apps = body.apps;
@@ -381,7 +381,10 @@ export function interpretExecute(data, { save = saveScreenshot, captureBackend }
     const { screenshot, ...metadata } = body.observation;
     if (canonicalExact) metadata.capture_metadata = canonicalExact;
     else if (captureBackend !== undefined) metadata.capture_metadata = null;
-    if (selectionFailure) metadata.screenshot_error = { ...metadata.screenshot_error, capture_selection: selectionFailure };
+    if (metadata.screenshot_error) {
+      const { capture_geometry, sck_sample, ...failure } = metadata.screenshot_error;
+      metadata.screenshot_error = { ...failure, ...exactCaptureDiagnostics({capture_geometry,sck_sample}), ...(selectionFailure ? {capture_selection:selectionFailure} : {}) };
+    }
     out.observation = metadata;
     if (screenshot?.b64) out.observation.screenshot = {
       path: save(screenshot, body.call_id), width: screenshot.width, height: screenshot.height,
