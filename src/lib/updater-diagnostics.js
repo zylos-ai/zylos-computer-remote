@@ -30,7 +30,7 @@ export function safeUpdaterDiagnostics(value) {
   if (root.schema_version !== 1 || root.scope !== 'updater' || !timestamp(root.sampled_at)
     || typeof updater.initialized !== 'boolean' || typeof updater.enabled !== 'boolean'
     || typeof updater.feed_configured !== 'boolean' || !CHECK_STATES.includes(check.status)
-    || !OPERATION_STATES.includes(operation.state) || root.retention !== 'current_process') return null;
+    || !OPERATION_STATES.includes(operation.state) || !['current_process', 'bounded_history'].includes(root.retention)) return null;
   return {
     schema_version: 1, scope: 'updater', sampled_at: timestamp(root.sampled_at),
     client: { version: safeVersion(client.version), build: safeBuild(client.build),
@@ -45,10 +45,15 @@ export function safeUpdaterDiagnostics(value) {
         latest: safeVersion(check.latest), available: flag(check.available) },
       operation: { state: operation.state, error_code: pick(operation.error_code, ERRORS) },
     },
-    retention: 'current_process',
+    retention: root.retention,
+    ...(root.retention === 'bounded_history' ? { log_storage: {
+      status: pick(object(root.log_storage).status, ['ready', 'unavailable']) || 'unavailable', record_limit: 256, byte_limit: 262144 } } : {}),
     recent_events: (Array.isArray(root.recent_events) ? root.recent_events : []).slice(-20)
       .filter(event => timestamp(event?.at) && EVENTS.includes(event?.event))
-      .map(event => ({ at: timestamp(event.at), event: event.event, code: pick(event.code, [...ERRORS, ...REASONS, ...SIGNATURE_CODES]) })),
+      .map(event => ({ at: timestamp(event.at), ...(timestamp(event.process_started_at) ? { process_started_at: event.process_started_at } : {}),
+        ...(['signature_verification', 'signature_inspection'].includes(event.event) && Number.isSafeInteger(event.duration_ms)
+          && event.duration_ms >= 0 && event.duration_ms <= 120000 ? { duration_ms: event.duration_ms } : {}),
+        event: event.event, code: pick(event.code, [...ERRORS, ...REASONS, ...SIGNATURE_CODES]) })),
   };
 }
 

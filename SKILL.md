@@ -247,7 +247,12 @@ node "$C" diagnostics --device DEVICE_ID
 When the connected client advertises `updater_diagnostics_v1`, this reads its
 cached updater state: initialization/eligibility reason, signature check outcome,
 installation location category, configured-feed flag, latest check status/error
-code, operation state and at most 20 structured events from the current process.
+code, operation state and at most 20 structured events. New clients persist a
+bounded private log (256 records / 256 KiB) and preload recent history on launch;
+`retention:bounded_history` and `log_storage.status` describe that mode. The
+event `process_started_at` identifies earlier client processes, so past errors
+must not be treated as the current updater state. A storage failure is reported
+as unavailable. Clients without storage retain current-process events only.
 Signature verification and identity inspection have separate cached statuses
 (`not_checked`, `passed`, `failed`, `timed_out`, `unavailable`) and bounded elapsed
 milliseconds. Explicit signature timeout events can distinguish a timed-out probe

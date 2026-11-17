@@ -41,6 +41,13 @@ test('updater snapshot is reconstructed from allowlisted fields, never console/e
     { at: raw.sampled_at, event: 'check_unavailable', code: 'updater_unavailable' },
     { at: raw.sampled_at, event: 'startup_check_requested', code: null }];
   assert.deepEqual(safeUpdaterDiagnostics(raw).recent_events, raw.recent_events);
+  raw.retention = 'bounded_history';raw.log_storage = { status: 'ready', path: secret, record_limit: 9999 };
+  raw.recent_events = [{ at: raw.sampled_at, process_started_at: raw.sampled_at, event: 'signature_verification',
+    code: 'signature_timed_out', duration_ms: 15012 }];
+  const persisted = safeUpdaterDiagnostics(raw);
+  assert.deepEqual(persisted.log_storage, { status: 'ready', record_limit: 256, byte_limit: 262144 });
+  assert.deepEqual(persisted.recent_events, raw.recent_events);
+  assert.equal(JSON.stringify(persisted).includes(secret), false);
   assert.equal(JSON.stringify(phases).includes(secret), false);
   delete signature.verification; delete signature.inspection;
   assert.deepEqual(safeUpdaterDiagnostics(raw).updater.signature.verification, { status: 'not_checked', duration_ms: null });

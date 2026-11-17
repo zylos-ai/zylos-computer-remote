@@ -36,6 +36,9 @@ snapshot rather than arbitrary client logs. Reading it triggers no update check,
 download, installation or UI input. See `SKILL.md` for fields and admission rules.
 Cached signature verification and inspection phases retain separate statuses and
 bounded elapsed times, including explicit timeout events, without raw command output.
+New clients persist bounded sanitized events across restarts and load recent
+history into the cache once on launch. Queries report storage availability and
+process timestamps without reading files or revealing the log path.
 
 Normal CLI/API calls use `background_preferred`: exact-window background actions
 first. After a read-only readiness miss or confirmed zero delivery, the agent may

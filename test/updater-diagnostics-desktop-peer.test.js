@@ -11,8 +11,9 @@ const peerRoot = process.env.COMPUTER_REMOTE_DESKTOP_PEER_ROOT;
 test('actual desktop Controller/GatewayClient/cache round-trip through isolated remote and real CLI',
   { skip: !peerRoot ? 'Set COMPUTER_REMOTE_DESKTOP_PEER_ROOT to the intended desktop checkout' : false }, async () => {
     const load = relative => import(pathToFileURL(path.join(peerRoot, relative)).href);
-    const [{ AppController }, { GatewayClient }, { UpdaterDiagnostics }, { pair, memoryStore }] = await Promise.all([
+    const [{ AppController }, { GatewayClient }, { UpdaterDiagnostics }, { pair, memoryStore }, { createUpdaterDiagnosticLog }] = await Promise.all([
       load('src/core/controller.js'), load('src/core/gateway.js'), load('src/core/updater-diagnostics.js'), load('src/core/identity.js'),
+      load('src/main/updater-diagnostic-log.js'),
     ]);
     const svc = await startService(); let controller;
     const helper = new EventEmitter(); const helperCalls = [], uiCalls = [], wireRequests = [];
@@ -25,9 +26,10 @@ test('actual desktop Controller/GatewayClient/cache round-trip through isolated 
     try {
       const code = (await cli(svc, ['pair-code'])).json.code;
       const identity = await pair({ server: svc.deviceURL, code, deviceName: 'Owned diagnostic fixture', clientVersion: '0.1.8' });
-      const cache = new UpdaterDiagnostics({ clientVersion: '0.1.8', clientBuild: { id: '20260101.000000Z', commit: 'a'.repeat(40) },
+      const logDirectory = path.join(svc.dir, 'isolated-client-updater-diagnostics');
+      let cache = new UpdaterDiagnostics({ clientVersion: '0.1.8', clientBuild: { id: '20260101.000000Z', commit: 'a'.repeat(40) },
         platform: 'darwin', arch: 'arm64', appPath: '/Applications/Owned Diagnostic Fixture.app', feedConfigured: true,
-        now: () => Date.UTC(2026, 0, 1) });
+        now: () => Date.UTC(2026, 0, 1), logStore: createUpdaterDiagnosticLog(logDirectory) });
       // Feed/signature outcomes are already cached. No codesign/feed probe runs
       // in this test; the real read path must not invoke either dependency.
       cache.ready({ eligibility: { enabled: false, reason: 'not_developer_id_signed' },
@@ -65,6 +67,20 @@ test('actual desktop Controller/GatewayClient/cache round-trip through isolated 
       assert.equal(controller.paused, false); assert.equal(controller.stopped, false);
       assert.equal(cache.events.length, beforeEvents, 'query did not start a feed/signature probe or add updater events');
       assert.deepEqual(wireRequests.map(request => request.type), ['diagnostics.request']);
+
+      const previousProcess = cache.processStartedAt;
+      // Recreate the diagnostic source from its real on-disk history. Only
+      // historical events survive; the current updater starts as initializing.
+      cache = new UpdaterDiagnostics({ clientVersion: '0.1.8', clientBuild: { id: '20260101.000000Z', commit: 'a'.repeat(40) },
+        platform: 'darwin', arch: 'arm64', appPath: '/Applications/Owned Diagnostic Fixture.app', feedConfigured: true,
+        now: () => Date.UTC(2026, 0, 1, 0, 1), logStore: createUpdaterDiagnosticLog(logDirectory) });
+      const restored = await cli(svc, ['diagnostics']);
+      assert.equal(restored.code, 0);assert.deepEqual(restored.json.diagnostics, cache.snapshot());
+      assert.equal(restored.json.diagnostics.retention, 'bounded_history');
+      assert.equal(restored.json.diagnostics.log_storage.status, 'ready');
+      assert.equal(restored.json.diagnostics.updater.reason, 'initializing');
+      assert.ok(restored.json.diagnostics.recent_events.some(event => event.code === 'signature_timed_out'
+        && event.process_started_at === previousProcess && event.duration_ms === 15012));
 
       controller.running = true; controller.sendStatus();
       await until(async () => (await cli(svc, ['devices'])).json.devices[0].state === 'running');
