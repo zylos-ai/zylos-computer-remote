@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import { execFile } from 'node:child_process';
-import { mkdtempSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, writeFileSync, readdirSync } from 'node:fs';
 import { createServer } from 'node:http';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -50,4 +50,41 @@ test('CLI drains complete large observations to a pipe with success and device-e
     assert.deepEqual(result.observation, observation);
     assert.ok(stdout.endsWith('\n'));
   }
+});
+
+
+test('real isolated CLI relays bounded scene proof and rejects malformed proof without screenshot writes', async t => {
+  const dir = mkdtempSync(join(tmpdir(), 'cr-scene-test-'));
+  writeFileSync(join(dir, 'agent.token'), 'owned-scene-token', { mode: 0o600 });
+  const proof = { backend: 'authorized_window_composite', order_source: 'cg_onscreen_only_front_to_back',
+    membership_source: 'cg_all_windows_identity_only', relative_order_proof: 'cg_above_including_each_selected_source',
+    scene_assurance: 'sampled_not_atomic', content_freshness_verified: false, unmasked_display_equivalence: false,
+    source_count: 1, sources_truncated: false, title: 'PRIVATE_SCENE_TITLE', sources: [{ window_id: 4294967295,
+      pid: 123, on_screen_rank: 2, inventory_index_not_order: 12, layer: 0, on_current_space: true,
+      frame: { x: -10, y: 0, width: 10, height: 20 }, url: 'PRIVATE_SCENE_URL' }] };
+  let malformed = false;
+  const server = createServer(async (req, res) => {
+    for await (const _chunk of req) { /* consume */ }
+    const metadata = malformed ? { ...proof, unmasked_display_equivalence: true } : proof;
+    const shot = { b64: 'AA==', width: 10, height: 20, capture_metadata: metadata };
+    res.writeHead(200, { 'Content-Type': 'application/json' });
+    res.end(JSON.stringify({ status_code: 200, body: { status: 'ok', screenshot: shot,
+      observation: { observation_id: 'owned', screenshot: shot } } }));
+  });
+  await new Promise(resolve => server.listen(0, '127.0.0.1', resolve));
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const env = { ...process.env, COMPUTER_REMOTE_DATA_DIR: dir, COMPUTER_REMOTE_SHOT_DIR: join(dir, 'shots'),
+    COMPUTER_REMOTE_AGENT_URL: `http://127.0.0.1:${server.address().port}` };
+  const args = [join(ROOT, 'scripts/computer.js'), 'act', '[{"type":"screenshot"}]', '--no-screenshot'];
+  const { stdout, stderr } = await runFile(process.execPath, args, { env, timeout: 10000 });
+  assert.equal(stderr, ''); assert.doesNotMatch(stdout, /PRIVATE_SCENE/);
+  const out = JSON.parse(stdout);
+  assert.equal(out.screenshot.capture_metadata.sources[0].window_id, 4294967295);
+  assert.deepEqual(out.screenshot.capture_metadata, out.observation.screenshot.capture_metadata);
+  const before = readdirSync(join(dir, 'shots')).sort();
+  malformed = true;
+  let failure;
+  try { await runFile(process.execPath, args, { env, timeout: 10000 }); } catch (error) { failure = error; }
+  assert.ok(failure); assert.equal(JSON.parse(failure.stderr).code, 'capture_failed');
+  assert.deepEqual(readdirSync(join(dir, 'shots')).sort(), before);
 });

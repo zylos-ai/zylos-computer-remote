@@ -5,6 +5,7 @@
 // scroll_direction, ...) are mapped onto them.
 
 import fs from 'node:fs';
+import { maskedCaptureMetadata } from './masked-capture-metadata.js';
 import os from 'node:os';
 import path from 'node:path';
 import { WINDOW_ACTIONS, normalizeWindowAction, requiredWindowCapabilities } from './window-actions.js';
@@ -352,12 +353,22 @@ export function interpretExecute(data, { save = saveScreenshot } = {}) {
   for (const key of ['app_handle', 'window_handle']) {
     if (body[key] !== undefined) out[key] = body[key];
   }
+  // Validate both proofs before saving any image or publishing a partial result.
+  const sceneProof = maskedCaptureMetadata(body.screenshot?.capture_metadata);
+  const nestedMetadata = body.observation?.screenshot?.capture_metadata;
+  // Bound-window capture has a separate legacy routing contract. Only masked
+  // scene proof uses this allowlist; do not misinterpret exact-window metadata.
+  const hasSceneProof = nestedMetadata && ['order_source', 'membership_source', 'relative_order_proof',
+    'scene_assurance', 'source_count', 'sources'].some(key => Object.hasOwn(nestedMetadata, key));
+  const observationProof = hasSceneProof || nestedMetadata?.backend === 'authorized_window_composite'
+    ? maskedCaptureMetadata(nestedMetadata) : null;
   if (body.observation && typeof body.observation === 'object') {
     const { screenshot, ...metadata } = body.observation;
     out.observation = metadata;
     if (screenshot?.b64) out.observation.screenshot = {
       path: save(screenshot, body.call_id), width: screenshot.width, height: screenshot.height,
       scale: screenshot.scale, mime: screenshot.mime || 'image/png',
+      ...(observationProof ? { capture_metadata: observationProof } : {}),
     };
   }
   if (body.screenshot?.b64) {
@@ -366,6 +377,7 @@ export function interpretExecute(data, { save = saveScreenshot } = {}) {
       path: save(s, body.call_id),
       width: s.width, height: s.height, scale: s.scale, mime: s.mime || 'image/png',
       ...(s.app ? { app: s.app } : {}),
+      ...(sceneProof ? { capture_metadata: sceneProof } : {}),
     };
   }
   if (!out.ok) out.agent_instruction = GUIDANCE[body.error?.code] || GUIDANCE[status] || GUIDANCE.error;

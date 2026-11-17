@@ -12,11 +12,13 @@ test('real desktop Controller/Executor/WindowOperations focus then bound paste y
  const svc=await startService();let controller;
  const target={bundle_id:'example.feedback',pid:123,window_id:456},owner={bundle_id:'example.owner',pid:124};
  const identity={...target,process_start_identity:'fixture-birth',window_identity:'fixture-birth:456',geometry:{x:0,y:0,width:200,height:100},scale:1,pointer_coordinate_contract:'window_points_v1'};
+ const sceneProof={backend:'authorized_window_composite',order_source:'cg_onscreen_only_front_to_back',membership_source:'cg_all_windows_identity_only',relative_order_proof:'cg_above_including_each_selected_source',scene_assurance:'sampled_not_atomic',content_freshness_verified:false,unmasked_display_equivalence:false,source_count:1,sources_truncated:false,sources:[{window_id:456,pid:123,on_screen_rank:2,inventory_index_not_order:12,layer:0,on_current_space:true,frame:{x:0,y:0,width:200,height:100},title:'PRIVATE_PROOF_TITLE'}]};
  let front=owner.bundle_id,value='before',inputCalls=0;
  const helper=new EventEmitter(),calls=[];
  helper.info={capabilities:['background_window_click','app_window_handles_v1','window_observation_v1','background_window_paste_plain_text','foreground_window_paste_v1','strict_background_pointer_v1']};
  helper.request=async(method,params={})=>{
   calls.push(method);
+  if(method==='screenshot')return{b64:'eA==',width:200,height:100,scale:1,origin_x:0,origin_y:0,display_id:1,capture_metadata:sceneProof};
   if(method==='apps')return{frontmost:front,apps:[target,owner].map(a=>({...a,active:a.bundle_id===front}))};
   if(method==='watch_user_input')return{available:true,reason:'healthy',tap_location:'session'};
   if(method==='activate_app'){front=params.bundle_id;return{ok:true,pid:target.pid,mechanism:'NSRunningApplicationActivate',activation_requested:true,activation_requests_attempted:1,effect:'unverified',automatic_replay_allowed:false};}
@@ -34,6 +36,7 @@ test('real desktop Controller/Executor/WindowOperations focus then bound paste y
  try{
   const id=await pair({server:svc.deviceURL,code:(await cli(svc,['pair-code'])).json.code,deviceName:'Feedback fixture',clientVersion:'0.1.9'});
   controller=new AppController({helper,identityStore:memoryStore(id.toJSON()),grantStore:{load:()=>({[target.bundle_id]:'always',[owner.bundle_id]:'always'}),save:()=>assert.fail('unexpected grant write')},auditDir:path.join(svc.dir,'audit'),clientVersion:'0.1.9',approvalMode:'automatic',settleMs:0,ui:{ask:()=>assert.fail('unexpected authorization'),confirm:()=>assert.fail('unexpected confirmation'),appName:v=>v}});
+  controller.displays=[{id:1,x:0,y:0,w:200,h:100,scale:1,main:true}];
   controller.permissions={screen:true,accessibility:true,input_monitoring:true};controller.connect();
   assert.ok(controller.gateway instanceof GatewayClient);
   await until(()=>controller.conn==='online');await until(async()=>(await cli(svc,['devices'])).json.devices[0].state==='idle');
@@ -41,6 +44,11 @@ test('real desktop Controller/Executor/WindowOperations focus then bound paste y
    const r=await cli(svc,['act',JSON.stringify(actions),'--device',id.deviceID,'--no-screenshot']);
    assert.equal(r.code,0,JSON.stringify(r.json));return r.json;
   };
+  const scene=await act([{type:'screenshot'}]);
+  assert.equal(scene.screenshot.capture_metadata.sources[0].on_screen_rank,2);
+  assert.equal(scene.screenshot.capture_metadata.sources[0].inventory_index_not_order,12);
+  assert.equal(scene.screenshot.capture_metadata.content_freshness_verified,false);
+  assert.doesNotMatch(JSON.stringify(scene.screenshot.capture_metadata),/PRIVATE_PROOF/);
   const focused=await act([{type:'focus_app',bundle_id:target.bundle_id}]);
   assert.equal(focused.action_results[0].execution.cleanup.requirement,'not_required');
   assert.equal(focused.action_results[0].execution.cleanup.completed,true);
