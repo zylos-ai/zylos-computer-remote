@@ -1,7 +1,7 @@
 # Window operation reference
 
-This reference describes the negotiated routing contract used by gateway 0.1.3
-and desktop 0.1.7. Check the actual connected client capabilities before dispatch; this document does not assert live effect
+This reference describes the negotiated routing contract used by gateway 0.1.4
+and desktop 0.1.8, unchanged from the contracts introduced in 0.1.3/0.1.7. Check the actual connected client capabilities before dispatch; this document does not assert live effect
 acceptance, and an older client may not implement these routes.
 
 ## Route policy and task continuity
@@ -227,3 +227,40 @@ After uncertain/partial delivery or failed cleanup, observe only. Do not replay,
 change delivery mode or switch APIs automatically. Record action delivery,
 background/cleanup assurance and independently observed UI effect separately.
 Honor Stop, protected app policy and owner-local OS/Keychain authorization.
+
+## Text and execution planning
+
+Keep three routes distinct: semantic insertion, explicit paste with bounded
+clipboard restoration, and ordinary foreground UI Copy/Paste. A policy allowing
+foreground work does not turn a bound paste into a foreground paste operation.
+No generic foreground paste-with-text action is implied by the window schema.
+
+For an explicitly requested copy/paste task, inspect the source selection and
+exact destination receiver. If a route is confirmed not sent and cleanup is
+established, plan a NEW supported route from fresh state. Ordinary foreground
+Copy/Paste can copy the complete text in an authorized source field, then paste
+once into the separately observed destination. It leaves the copied text in the
+clipboard; do not claim the original clipboard was restored. Never read or seed
+the general clipboard through shell or an unexposed API to make this route work.
+
+A parent window and its active sheet can have different focus identities. A
+`background_focus_unverified` or `minimized_or_hidden_window` refusal can describe
+an unproved receiver or visibility state; it does not establish that the app
+cannot paste. Record the failed route and actual effect separately. A visible
+caret or a later successful read does not clear unknown delivery or cleanup.
+Never change APIs or escalate after uncertain/partial input merely because the
+field looks unchanged. Keep the resource blocked until concrete recovery evidence
+establishes the earlier outcome; do not replay the consumed action.
+
+Verify complete text after insertion: all paragraphs, newlines, punctuation and
+absence of duplicates. A success receipt does not prove the text arrived or that
+an application processed its input event. Keep application, field and route scope
+with acceptance evidence; do not generalize one text field's result to every app.
+
+For performance reports, record first intended action through final effect
+verification. Separately report cumulative client/gateway call durations,
+inter-call gaps, retries, and explicit user waits. Label warm state and omitted
+setup. A gap after observation can include image processing, transport, model
+reasoning, commentary and scheduling; do not attribute all of it to the client,
+network or model without instrumentation. Do not sum overlapping inclusive phases
+or describe one run as an absolute minimum.
