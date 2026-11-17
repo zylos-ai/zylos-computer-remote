@@ -4,7 +4,7 @@ import { performance } from 'node:perf_hooks';
 import { randomUUID } from 'node:crypto';
 
 export const TIMING_PHASES = ['argument_parse', 'request_prepare', 'http_to_headers', 'response_decode', 'result_processing', 'serialization_preflight'];
-const COMMANDS = ['act', 'apps', 'capabilities', 'devices', 'health', 'diagnostics', 'history', 'history-feedback', 'files', 'pair-code', 'unpair', 'resume'];
+const COMMANDS = ['screenshot', 'act', 'apps', 'capabilities', 'devices', 'health', 'diagnostics', 'history', 'history-feedback', 'files', 'pair-code', 'unpair', 'resume'];
 const OUTCOMES = ['success', 'device_error', 'transport_or_usage_error'];
 const UUID = /^[a-f0-9]{8}(?:-[a-f0-9]{4}){3}-[a-f0-9]{12}$/i;
 const MAX_MS = 24 * 60 * 60 * 1000;

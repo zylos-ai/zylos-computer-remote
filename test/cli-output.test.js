@@ -75,10 +75,11 @@ test('real isolated CLI relays bounded scene proof and rejects malformed proof w
   t.after(() => new Promise(resolve => server.close(resolve)));
   const env = { ...process.env, COMPUTER_REMOTE_DATA_DIR: dir, COMPUTER_REMOTE_SHOT_DIR: join(dir, 'shots'),
     COMPUTER_REMOTE_AGENT_URL: `http://127.0.0.1:${server.address().port}` };
-  const args = [join(ROOT, 'scripts/computer.js'), 'act', '[{"type":"screenshot"}]', '--no-screenshot'];
+  const args = [join(ROOT, 'scripts/computer.js'), 'screenshot', '--timing'];
   const { stdout, stderr } = await runFile(process.execPath, args, { env, timeout: 10000 });
   assert.equal(stderr, ''); assert.doesNotMatch(stdout, /PRIVATE_SCENE/);
   const out = JSON.parse(stdout);
+  assert.equal(out.cli_timing.command, 'screenshot');
   assert.equal(out.screenshot.capture_metadata.sources[0].window_id, 4294967295);
   assert.deepEqual(out.screenshot.capture_metadata, out.observation.screenshot.capture_metadata);
   const before = readdirSync(join(dir, 'shots')).sort();
