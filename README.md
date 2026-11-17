@@ -29,6 +29,17 @@ See `SKILL.md` for agent usage. Tests: `npm test` (JS simulated device +
 cws-connect Go `cmd/fake-device`, built from `feat/computer-use-device-gateway`;
 the Go test is skipped when Go or the repo is unavailable).
 
+Version 0.1.5 adds `computer.js diagnostics --device DEVICE_ID` and
+`GET /v1/diagnostics?device=DEVICE_ID` on the authenticated loopback agent lane.
+It negotiates `updater_diagnostics_v1` and returns a cached, structured updater
+snapshot rather than arbitrary client logs. Reading it triggers no update check,
+download, installation or UI input. See `SKILL.md` for fields and admission rules.
+Cached signature verification and inspection phases retain separate statuses and
+bounded elapsed times, including explicit timeout events, without raw command output.
+New clients persist bounded sanitized events across restarts and load recent
+history into the cache once on launch. Queries report storage availability and
+process timestamps without reading files or revealing the log path.
+
 Normal CLI/API calls use `background_preferred`: exact-window background actions
 first. After a read-only readiness miss or confirmed zero delivery, the agent may
 briefly focus the target, bind/observe readiness, restore the prior foreground
@@ -41,9 +52,9 @@ old clients are refused before dispatch. The gateway never retries uncertain
 writes. See `SKILL.md` for target identity, foreground-resource yield, recovery,
 incident reporting and actual-effect verification rules.
 
-This gateway source patch is version **0.1.4** and updates agent guidance only.
-It pairs with desktop **0.1.8**; runtime contracts introduced in 0.1.3/0.1.7
-remain unchanged and require their advertised capabilities.
+This gateway version **0.1.5** pairs with desktop **0.1.9** for the new
+`updater_diagnostics_v1` capability. Existing action contracts introduced in
+0.1.3/0.1.7 retain their advertised capability requirements.
 `background_preferred_policy_v1` is required for preferred calls; protocol support
 is not a blanket claim of per-app effect acceptance. Gateway 0.1.2 updates `ws`
 to a patched version for

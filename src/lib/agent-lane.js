@@ -18,6 +18,7 @@ import { CLOSE_UNPAIRED } from './hub.js';
 import { WINDOW_ACTIONS, normalizeWindowAction, requiredWindowCapabilities, DEVICE_CAPABILITY_ENFORCEMENT } from './window-actions.js';
 import { resumePrincipal } from './resume-intent.js';
 import { createFileRequests } from './file-transfer.js';
+import { createUpdaterDiagnostics, validateDiagnosticsQuery } from './updater-diagnostics.js';
 import { historyRecord, validateHistoryQuery } from './history.js';
 import { diagnostic, safeId, safeVersion, actionKinds, resultDiagnostic, interactionPolicy, foregroundActions, needsStrictBackgroundPointer, STRICT_BACKGROUND_POINTER, requiredPolicyCapabilities, BACKGROUND_PREFERRED_POLICY } from './diagnostics.js';
 
@@ -185,6 +186,7 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, n
   }
 
   const files = createFileRequests({ resolveDevice, hub, now });
+  const updaterDiagnostics = createUpdaterDiagnostics({ resolveDevice, hub });
 
   async function executeInner(body) {
     const d = resolveDevice(body.device);
@@ -335,6 +337,8 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, n
     try { p = new URL(req.url, 'http://x').pathname; } catch { p = ''; }
     try {
       if (req.method === 'GET' && p === '/v1/health') return sendJSON(res, 200, { ok: true });
+      if (req.method === 'GET' && p === '/v1/diagnostics') return sendJSON(res, 200,
+        await updaterDiagnostics(validateDiagnosticsQuery(new URL(req.url, 'http://x').searchParams)));
       if (req.method === 'GET' && p === '/v1/history') {
         const query = validateHistoryQuery(new URL(req.url, 'http://x').searchParams);
         const device = resolveDevice(query.device).device_id;

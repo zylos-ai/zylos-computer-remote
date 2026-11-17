@@ -1,5 +1,18 @@
 # Changelog
 
+## [0.1.5] - 2026-11-17
+
+- Add authenticated cached updater diagnostics endpoint and CLI, negotiated via
+  `updater_diagnostics_v1` with desktop 0.1.9.
+- Preserve only bounded sanitized status, signature phase timing, local check
+  requests and recent persistent history with process timestamps and storage health.
+- Use a separate read-only request/result lane without action sessions, native
+  helpers, filesystem queries, update checks, installation or control writes.
+- Recheck current connection, capability and Pause/Stop; reject stale replies,
+  unknown pause state and unsupported clients. No raw log/path/URL/error forwarding.
+- Validate 112 remote tests against the intended desktop peer, including actual
+  isolated desktop/controller/WebSocket/CLI and persisted history round-trips.
+
 ## [0.1.4] - 2026-11-17
 
 - Clarify when to prefer authorized file upload over reproducing browser Save.

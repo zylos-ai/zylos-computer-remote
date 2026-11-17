@@ -1,6 +1,6 @@
 ---
 name: computer-remote
-version: 0.1.4
+version: 0.1.5
 description: >-
   Drive the owner's Mac directly: take screenshots, click, double-click, drag,
   scroll, type text, press shortcuts, switch apps and list running apps through
@@ -47,7 +47,7 @@ dependencies: []
 
 Use the paired OpenMax Computer Use menu-bar client through `scripts/computer.js`.
 
-**Compatibility:** gateway 0.1.4 pairs with desktop 0.1.8 and retains the
+**Compatibility:** gateway 0.1.5 pairs with desktop 0.1.9, adds updater diagnostics, and retains the
 capability contracts introduced by gateway 0.1.3 and desktop 0.1.7. Existing operations remain capability-negotiated through the
 advertised action and policy capabilities. Inspect `devices` and `capabilities`; an installed
 version or successful dispatch does not establish live effect acceptance.
@@ -237,6 +237,41 @@ phase timings exclude the subsequent history write; `history.persistence_ms` in
 the current successful response reports that added persistence cost.
 
 ## Permission probes and timing
+
+### Read-only updater diagnostics
+
+```bash
+node "$C" diagnostics --device DEVICE_ID
+```
+
+When the connected client advertises `updater_diagnostics_v1`, this reads its
+cached updater state: initialization/eligibility reason, signature check outcome,
+installation location category, configured-feed flag, latest check status/error
+code, operation state and at most 20 structured events. New clients persist a
+bounded private log (256 records / 256 KiB) and preload recent history on launch;
+`retention:bounded_history` and `log_storage.status` describe that mode. The
+event `process_started_at` identifies earlier client processes, so past errors
+must not be treated as the current updater state. A storage failure is reported
+as unavailable. Clients without storage retain current-process events only.
+Signature verification and identity inspection have separate cached statuses
+(`not_checked`, `passed`, `failed`, `timed_out`, `unavailable`) and bounded elapsed
+milliseconds. Explicit signature timeout events can distinguish a timed-out probe
+from a completed verification failure; an unavailable probe does not prove an
+invalid signature. Missing phase details are reported as `not_checked` with no
+duration. These structured events contain no command output or arbitrary logs.
+It never starts an update check, download, installation, signature probe, app
+activation or input. It does not read arbitrary logs or files. No paths, feed
+URLs, raw console/error text, tokens or user content are returned.
+
+The query uses the existing authenticated loopback agent lane and the currently
+paired connection. Pause/Stop and unknown pause state refuse the query; an active
+task can continue while its cached metadata is read. The query does not create,
+refresh or end an action session. A changed connection/pause state invalidates a
+pending reply, and only one query per device can be pending. Older clients return
+`capability_unavailable`; updating remote alone does not add client diagnostics.
+New clients retain bounded history across restarts (256 disk records, 20 returned
+events); process timestamps distinguish prior failures from current state. A healthy
+update feed does not prove that the installed client is eligible for updating.
 
 Ordinary new-client requests return missing permission immediately. To explicitly
 wait for owner-local authorization, pass `authorization_wait_ms` (integer 0..60000)
