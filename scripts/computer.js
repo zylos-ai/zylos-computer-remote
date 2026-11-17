@@ -19,6 +19,9 @@
  *   computer.js files push SOURCE --root ID --path RELATIVE_PATH [--device ID]
  *   computer.js unpair <device_id>
  *
+ *   --timing [--timing-workflow UUID]             add safe CLI phase measurements
+ *   timing-summary                                summarize timing-only NDJSON on stdin
+ *
  * Output is JSON on stdout. Screenshots are saved to a private temp file
  * (0600) and only the path + size are printed; base64 never reaches stdout.
  * Exit codes: 0 ok, 2 the Mac answered with a non-ok status, 1 usage/transport error.
@@ -33,6 +36,11 @@ import { foregroundActions } from '../src/lib/diagnostics.js';
 import { pullFile } from './file-pull.js';
 import { pushFile } from './file-push.js';
 import { validateHistoryQuery } from '../src/lib/history.js';
+import { CliTiming, timingOptions, readTimingSummary } from './cli-timing.js';
+
+let activeTiming = null;
+const measured = (phase, fn) => activeTiming ? activeTiming.measure(phase, fn) : fn();
+const measuredAsync = (phase, fn) => activeTiming ? activeTiming.measureAsync(phase, fn) : fn();
 
 export const CALL_TIMEOUT_MS = 120_000;
 // The service gives up on the device at 120s; wait slightly longer so its
@@ -57,25 +65,27 @@ function token() {
 async function call(method, route, body) {
   let res;
   try {
-    res = await fetch(agentBase() + route, {
-      method,
-      headers: { 'Content-Type': 'application/json', 'X-Computer-Remote-Token': token() },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
-    });
+    const request = measured('request_prepare', () => ({
+      url: agentBase() + route, options: { method,
+        headers: { 'Content-Type': 'application/json', 'X-Computer-Remote-Token': token() },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) },
+    }));
+    if (activeTiming) activeTiming.requests++;
+    res = await measuredAsync('http_to_headers', () => fetch(request.url, request.options));
   } catch (err) {
     if (err.code) throw err;
     const msg = err.name === 'TimeoutError' ? `no answer within ${HTTP_TIMEOUT_MS / 1000}s` : `service unreachable (${err.cause?.code || err.message})`;
     throw Object.assign(new Error(msg), { code: 'service_unavailable' });
   }
-  const data = await res.json().catch(() => ({}));
+  const data = await measuredAsync('response_decode', () => res.json().catch(() => ({})));
   if (!res.ok) throw Object.assign(new Error(data.message || data.error || `HTTP ${res.status}`), { status: res.status, code: data.error });
   return data;
 }
 
 async function execute(device, action, params) {
   const data = await call('POST', '/v1/execute', { device, action, params });
-  return { device_id: data.device_id, ...interpretExecute(data) };
+  return measured('result_processing', () => ({ device_id: data.device_id, ...interpretExecute(data) }));
 }
 
 export function parseArgs(argv) {
@@ -93,6 +103,8 @@ export function parseArgs(argv) {
     else if (a === '--limit') opts.limit = argv[++i];
     else if (a === '--call') opts.callId = argv[++i];
     else if (a === '--hint') opts.hint = argv[++i];
+    else if (a === '--timing') opts.timing = true;
+    else if (a === '--timing-workflow') { opts.timingWorkflow = argv[++i] ?? ''; }
     else if (a === '--no-screenshot') opts.noShot = true;
     else if (a === '--allow-foreground') opts.allowForeground = true;
     else opts._.push(a);
@@ -124,6 +136,10 @@ export function actParams(raw, opts) {
 }
 
 const COMMANDS = {
+  'timing-summary': async o => {
+    if (Object.keys(o).some(k => k !== '_') || o._.length !== 1) throw Object.assign(new Error('timing-summary reads timing-only NDJSON from stdin and accepts no flags'), { code: 'invalid_timing_metadata' });
+    return readTimingSummary(process.stdin);
+  },
   'pair-code': async (o) => {
     const r = await call('POST', '/v1/pair-code', { name: o.name });
     return { ...r, instructions: 'In the Coco Computer Use menu: Server URL = the public base (e.g. https://zylos101.coco.site/computer-remote), code = above, then "Pair this Mac".' };
@@ -192,13 +208,25 @@ function usage() {
 }
 
 async function main() {
-  const opts = parseArgs(process.argv.slice(2));
+  const timer = new CliTiming();
+  const opts = timer.measure('argument_parse', () => parseArgs(process.argv.slice(2)));
   const cmd = opts._[0];
   if (!cmd || ['help', '--help', '-h'].includes(cmd)) { usage(); return; }
-  const handler = COMMANDS[cmd];
-  if (!handler) { console.error(JSON.stringify({ error: `unknown command: ${cmd}` })); process.exitCode = 1; return; }
+  let timing = { enabled: false, workflow: null };
   try {
+    if (cmd === 'timing-summary' && Object.keys(opts).some(k => k !== '_')) throw Object.assign(new Error('timing-summary accepts no flags'), { code: 'invalid_timing_metadata' });
+    timing = timingOptions(opts);
+    activeTiming = timing.enabled ? timer : null;
+    // Measurement flags are CLI-local and never reach API query validation.
+    delete opts.timing; delete opts.timingWorkflow;
+    const handler = COMMANDS[cmd];
+    if (!handler) throw new Error(`unknown command: ${cmd}`);
     const result = await handler(opts);
+    const outcome = result.ok === false ? 'device_error' : 'success';
+    if (timing.enabled) {
+      timer.measure('serialization_preflight', () => JSON.stringify(result, null, 2));
+      result.cli_timing = timer.record(cmd, timing.workflow, outcome, result.call_id);
+    }
     console.log(JSON.stringify(result, null, 2));
     // Let stdout drain naturally: immediate exit can truncate large piped observations.
     process.exitCode = result.ok === false ? 2 : 0;
@@ -207,9 +235,13 @@ async function main() {
     if (err.status) payload.status = err.status;
     if (err.code) payload.code = err.code;
     if (err.recovery) payload.recovery = err.recovery;
+    if (timing.enabled) {
+      timer.measure('serialization_preflight', () => JSON.stringify(payload));
+      payload.cli_timing = timer.record(cmd, timing.workflow, 'transport_or_usage_error');
+    }
     console.error(JSON.stringify(payload));
     process.exitCode = 1;
-  }
+  } finally { activeTiming = null; }
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === fs.realpathSync(process.argv[1])) {
