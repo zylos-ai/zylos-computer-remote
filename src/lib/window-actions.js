@@ -5,7 +5,7 @@ export const DEVICE_CAPABILITY_ENFORCEMENT = 'device_capability_enforcement_v1';
 export const WINDOW_ACTION_SCHEMA = Object.freeze({
   click: ['x','y','button'], double_click: ['x','y','button'], open: ['x','y'],
   focus_field: ['x','y'], move: ['x','y'], drag: ['x','y','to_x','to_y','button'],
-  scroll: ['x','y','delta_x','delta_y'], press: ['key','delivery_mode'], type: ['text'], paste: ['text'], choose_file: ['root_id', 'relative_path'],
+  scroll: ['x','y','delta_x','delta_y'], press: ['key','delivery_mode'], type: ['text'], paste: ['text','delivery_mode'], choose_file: ['root_id', 'relative_path'],
 });
 const bad = (message) => Object.assign(new Error(message), { status: 400 });
 const object = (v) => v && typeof v === 'object' && !Array.isArray(v);
@@ -78,9 +78,13 @@ export function normalizeWindowAction(a) {
           || relative.includes('\\') || relative.includes('\0') || relative.split('/').some(part => !part || part === '.' || part === '..')) throw bad('Invalid relative_path');
         out = { type, root_id: op.root_id, relative_path: relative };
       } else if (type === 'type' || type === 'paste') {
-        fields(op, ['type', 'text']);
+        fields(op, type === 'paste' ? ['type', 'text', 'delivery_mode'] : ['type', 'text']);
         if (typeof op.text !== 'string' || !op.text || op.text.length > 100000) throw bad('text must contain 1..100000 characters');
         out = { type, text: op.text };
+        if (type === 'paste' && op.delivery_mode !== undefined) {
+          if (!['auto', 'foreground'].includes(op.delivery_mode)) throw bad('paste delivery_mode must be auto|foreground');
+          out.delivery_mode = op.delivery_mode;
+        }
       } else throw bad('Unsupported window action: ' + type);
       return { type: a.type, handle: token(a.handle, 'handle'), observation_id: token(a.observation_id, 'observation_id'), action: out };
     }
@@ -106,7 +110,7 @@ export function requiredWindowCapabilities(actions) {
       required.add({ click: 'background_window_click', double_click: 'background_window_click', open: 'background_window_open',
         focus_field: 'background_window_focus_field', move: 'background_window_pointer', drag: 'background_window_pointer',
         scroll: 'background_window_scroll', press: a.action.delivery_mode === 'foreground' ? 'foreground_window_key_v1' : 'background_window_key',
-        type: 'background_window_type_text', paste: 'background_window_paste_plain_text', choose_file: 'background_window_file_chooser' }[a.action.type]);
+        type: 'background_window_type_text', paste: a.action.delivery_mode === 'foreground' ? 'foreground_window_paste_v1' : 'background_window_paste_plain_text', choose_file: 'background_window_file_chooser' }[a.action.type]);
     }
   }
   return [...required];

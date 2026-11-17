@@ -55,7 +55,7 @@ export function resultDiagnostic(result) {
       return {
       type: pick(r?.type, ACTIONS) || 'unknown',
       route: pick(r.route || r.transaction?.route, ['background', 'foreground', 'accessibility', 'existing_background_pointer', 'ax_press', 'ax_open', 'ax_show_menu', 'native_pointer', 'native_keyboard', 'ax_selected_text']),
-      mechanism: pick(r.mechanism, ['AXPress', 'AXOpen', 'AXShowMenu', 'AXSelectedText', 'AXMenuItem', 'SLEventPostToPid', 'CGEventPostToPid', 'NSRunningApplicationActivate', 'NSWorkspaceActivate', 'CGEventUnicode', 'CGEventKey', 'AXFileChooser', 'SLEventPostToPid:paste']),
+      mechanism: pick(r.mechanism, ['AXPress', 'AXOpen', 'AXShowMenu', 'AXSelectedText', 'AXMenuItem', 'SLEventPostToPid', 'CGEventPostToPid', 'NSRunningApplicationActivate', 'NSWorkspaceActivate', 'CGEventUnicode', 'CGEventKey', 'AXFileChooser', 'SLEventPostToPid:paste', 'CGEventKey:foreground_paste']),
       delivery_state: pick(r.execution?.delivery_state || r.delivery_state, ['not_sent', 'sent', 'partial', 'uncertain', 'partial_or_uncertain', 'unknown']),
       events_posted: count(r.execution?.events_posted),
       ax_actions_attempted: count(r.execution?.ax_actions_attempted ?? r.transaction?.ax_actions_attempted),
@@ -106,7 +106,7 @@ export function interactionPolicy(value) {
 }
 export function foregroundActions(actions) {
   return actions.some(a => ['click', 'double_click', 'move', 'drag', 'scroll', 'keypress', 'focus_app'].includes(a?.type)
-    || a?.type === 'act_window' && a.action?.type === 'press' && a.action.delivery_mode === 'foreground'
+    || a?.type === 'act_window' && ['press', 'paste'].includes(a.action?.type) && a.action.delivery_mode === 'foreground'
     || a?.type === 'type' && a.delivery_mode === 'foreground');
 }
 

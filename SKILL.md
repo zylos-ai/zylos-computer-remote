@@ -501,3 +501,21 @@ requires the owner's specific instruction. Do not unpair without authorization.
 Keep the existing component lifecycle and routes in the frontmatter. Only the
 device lane is public; the agent lane is loopback-only and authenticated. Do not
 print the agent token or change service exposure to make a request succeed.
+
+## Unreleased development: explicit observed foreground paste
+
+A new paired client may advertise `foreground_window_paste_v1`. For an explicitly
+requested clipboard insertion into an already foreground exact bound window,
+observe afresh and select `act_window.action:{type:"paste",text:"…",delivery_mode:"foreground"}`.
+This is a separate capability and route. It never activates an app or falls back
+from an attempted background paste. `background_only` forbids it. Omitted/`auto`
+delivery mode retains background paste semantics.
+
+The native transaction snapshots supported materialized clipboard formats, checks
+ownership before each key-down and restores only its owned generation. Preserve
+external clipboard changes. Inspect the clipboard and key-release cleanup fields;
+partial/unknown delivery or failed cleanup remains terminal and cannot be replayed.
+A matched Cmd+V receipt and clipboard restoration do not prove the app consumed
+the text. Observe and verify complete contents independently before marking effect
+feedback. Existing failed/uncertain WeChat resources remain blocked until concrete
+recovery; adding this route does not clear their history.
