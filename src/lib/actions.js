@@ -159,8 +159,8 @@ export function normalizeAction(a, i = 0) {
       }
       return {
         type: 'ax_snapshot',
-        max_depth: Number.isInteger(a.max_depth) ? Math.max(0, Math.min(8, a.max_depth)) : 5,
-        max_nodes: Number.isInteger(a.max_nodes) ? Math.max(1, Math.min(256, a.max_nodes)) : 128,
+        max_depth: Number.isInteger(a.max_depth) ? Math.max(0, Math.min(32, a.max_depth)) : 5,
+        max_nodes: Number.isInteger(a.max_nodes) ? Math.max(1, Math.min(1024, a.max_nodes)) : 128,
         ...(a.bundle_id ? { bundle_id: a.bundle_id } : {}),
         ...(Number.isInteger(a.pid) ? { pid: a.pid } : {}),
         ...(a.window_id ? { window_id: a.window_id } : {}),
