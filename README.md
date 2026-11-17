@@ -29,7 +29,7 @@ See `SKILL.md` for agent usage. Tests: `npm test` (JS simulated device +
 cws-connect Go `cmd/fake-device`, built from `feat/computer-use-device-gateway`;
 the Go test is skipped when Go or the repo is unavailable).
 
-Unreleased development adds `computer.js diagnostics --device DEVICE_ID` and
+Version 0.1.5 adds `computer.js diagnostics --device DEVICE_ID` and
 `GET /v1/diagnostics?device=DEVICE_ID` on the authenticated loopback agent lane.
 It negotiates `updater_diagnostics_v1` and returns a cached, structured updater
 snapshot rather than arbitrary client logs. Reading it triggers no update check,
@@ -52,9 +52,9 @@ old clients are refused before dispatch. The gateway never retries uncertain
 writes. See `SKILL.md` for target identity, foreground-resource yield, recovery,
 incident reporting and actual-effect verification rules.
 
-This gateway source patch is version **0.1.4** and updates agent guidance only.
-It pairs with desktop **0.1.8**; runtime contracts introduced in 0.1.3/0.1.7
-remain unchanged and require their advertised capabilities.
+This gateway version **0.1.5** pairs with desktop **0.1.9** for the new
+`updater_diagnostics_v1` capability. Existing action contracts introduced in
+0.1.3/0.1.7 retain their advertised capability requirements.
 `background_preferred_policy_v1` is required for preferred calls; protocol support
 is not a blanket claim of per-app effect acceptance. Gateway 0.1.2 updates `ws`
 to a patched version for

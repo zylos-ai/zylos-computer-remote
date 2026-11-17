@@ -1,6 +1,6 @@
 ---
 name: computer-remote
-version: 0.1.4
+version: 0.1.5
 description: >-
   Drive the owner's Mac directly: take screenshots, click, double-click, drag,
   scroll, type text, press shortcuts, switch apps and list running apps through
@@ -47,7 +47,7 @@ dependencies: []
 
 Use the paired OpenMax Computer Use menu-bar client through `scripts/computer.js`.
 
-**Compatibility:** gateway 0.1.4 pairs with desktop 0.1.8 and retains the
+**Compatibility:** gateway 0.1.5 pairs with desktop 0.1.9, adds updater diagnostics, and retains the
 capability contracts introduced by gateway 0.1.3 and desktop 0.1.7. Existing operations remain capability-negotiated through the
 advertised action and policy capabilities. Inspect `devices` and `capabilities`; an installed
 version or successful dispatch does not establish live effect acceptance.
