@@ -258,7 +258,9 @@ The gateway validates evidence provenance and chronology: one bound mutation,
 known successful delivery and cleanup, same exact opaque binding and live control
 scope, observation started after completion, observation no older than 30 seconds,
 mutation no older than five minutes, and no intervening mutation. Explicit stale
-or off-Space observations are ineligible. This cannot prove pixels were repainted
+or off-Space observations are ineligible. Visual evidence requires explicit
+current-Space metadata; accessibility evidence requires a complete, nonempty
+snapshot of the same target without AX errors. This cannot prove pixels were repainted
 or that the agent interpreted them correctly. A positive record therefore says
 `source:local_agent_attestation`, `semantic_verification:agent_attested` and
 `provenance_validated:true`; it is not independent server semantic verification.
@@ -266,7 +268,14 @@ A successful receipt alone, a failed cleanup or uncertain delivery can never be
 promoted. Feedback does not clear any resource barrier, grant, Pause or Stop.
 
 Feedback writes require current pairing, a live known unpaused client and the
-same connection/control scope as the operation. They perform no device action,
+same connection/control scope as the operation. The client must be idle with no
+pending request on any lane, including upload begin/chunk/commit. An uncertain
+mutation timeout, incomplete cleanup, unresolved native outcome or malformed upload
+acknowledgement blocks all feedback writes on that connection, including negative
+verdicts. An idle status or late reply does not clear this feedback-only marker.
+Reconnection changes provenance scope; it never clears native resource hazards or
+authorizes replay, and old records cannot acquire new feedback under the new scope.
+Read-only history queries remain available. Feedback performs no device action,
 create no input authority and store no text, paths, coordinates, raw handles,
 observation tokens, screenshots or AX content. Historical entries remain useful
 across restarts, but cannot receive new positive feedback under a different

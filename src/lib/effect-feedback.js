@@ -3,15 +3,37 @@
 import crypto from 'node:crypto';
 import { safeBundle } from './history.js';
 
-export const feedbackReady = conn => conn && conn.pause && conn.pause.emergency_stop === false && conn.pause.reason === null
+const feedbackScopeReady = conn => conn && conn.pause && conn.pause.emergency_stop === false && conn.pause.reason === null
   && Number.isSafeInteger(conn.pause.generation) && conn.pause.generation >= 0
   && typeof conn.pause.epoch === 'string' && /^[A-Za-z0-9-]{1,128}$/.test(conn.pause.epoch)
   && ['idle','running'].includes(conn.state);
 
+// This marker affects feedback eligibility only. It never controls or clears
+// native/input readiness and is never reset by an idle status or late reply.
+export function markFeedbackUncertain(conn) { if (conn) conn.effectFeedbackUncertain = true; }
+export const feedbackReady = conn => feedbackScopeReady(conn) && conn.state === 'idle'
+  && conn.pending instanceof Map && conn.pending.size === 0 && conn.effectFeedbackUncertain !== true;
+
+function accessibilityEvidence(r, target) {
+  const ax = r.ax;
+  return Boolean(r.ax_error == null && ax && !Array.isArray(ax) && ax.complete === true
+    && Array.isArray(ax.nodes) && ax.nodes.length > 0 && ax.nodes.length <= 256
+    && ['bundle_id','pid','window_id'].every(k => ax.target?.[k] === target[k])
+    && ax.nodes.some(n => n && typeof n.ref === 'string' && n.ref.length > 0
+      && typeof n.role === 'string' && /^AX[A-Za-z]+$/.test(n.role) && n.role !== 'AXUnknown'
+      && n.diagnostic_only !== true && n.is_secure !== true));
+}
+
+export function feedbackNativeOutcomesSafe(result) {
+  return result?.native_outcomes === undefined || Array.isArray(result.native_outcomes)
+    && result.native_outcomes.every(o => o?.state === 'terminal' && o.mutation_blocked === false
+      && o.cleanup?.completed === true && o.cleanup.tail_pending === false);
+}
+
 export function createFeedbackProvenance() {
   const key = crypto.randomBytes(32), scopes = new WeakMap();
   function scope(conn) {
-    if (!feedbackReady(conn)) return null;
+    if (!feedbackScopeReady(conn) || conn.effectFeedbackUncertain === true) return null;
     const pause = JSON.stringify(conn.pause), previous = scopes.get(conn);
     if (previous?.pause === pause) return previous.id;
     const id = crypto.randomUUID(); scopes.set(conn,{pause,id}); return id;
@@ -25,8 +47,9 @@ export function createFeedbackProvenance() {
     if (r?.handle !== a.handle || !safeBundle(target?.bundle_id) || !Number.isSafeInteger(target?.pid) || target.pid <= 0
       || !Number.isSafeInteger(target?.window_id) || target.window_id <= 0) return undefined;
     const binding_hash = crypto.createHmac('sha256',key).update(JSON.stringify([scopeId,a.handle,target.bundle_id,target.pid,target.window_id])).digest('hex');
-    const visual = observation && r.visual_actionable === true && typeof r.screenshot?.b64 === 'string' && r.screenshot.b64.length > 0;
-    const accessibility = observation && r.ax !== null && typeof r.ax === 'object';
+    const visual = observation && r.visual_actionable === true && typeof r.screenshot?.b64 === 'string' && r.screenshot.b64.length > 0
+      && r.capture_metadata?.on_current_space === true;
+    const accessibility = observation && accessibilityEvidence(r, target);
     const execution = r.execution;
     const delivery = execution?.delivery_state ?? r.delivery_state;
     const cleanup = execution?.cleanup?.completed ?? r.transaction?.cleanup?.completed;
@@ -34,7 +57,7 @@ export function createFeedbackProvenance() {
       && result?.task_continuation?.current_resource_mutation_allowed !== false
       && !result?.execution?.mutation_blocked;
     return { scope_id:scopeId,binding_hash,kind:observation?'bound_observation':'bound_mutation',started_at_ms:startedAt,
-      usable:result?.status==='ok' && result.executed===1 && (observation ? (visual || accessibility)
+      usable:result?.status==='ok' && result.executed===1 && feedbackNativeOutcomesSafe(result) && (observation ? (visual || accessibility)
         && r.content_freshness?.status !== 'may_be_stale' && r.capture_metadata?.on_current_space !== false : safeMutation),
       methods:observation?[...(visual?['visual']:[]),...(accessibility?['accessibility']:[])]:[] };
   }

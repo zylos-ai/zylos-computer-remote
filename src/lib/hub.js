@@ -8,6 +8,18 @@ import crypto from 'node:crypto';
 import { requiredWindowCapabilities } from './window-actions.js';
 import { diagnostic, safeId, requiredPolicyCapabilities } from './diagnostics.js';
 import { UPDATER_DIAGNOSTICS_CAPABILITY } from './updater-diagnostics.js';
+import { markFeedbackUncertain, feedbackNativeOutcomesSafe } from './effect-feedback.js';
+
+const FEEDBACK_READS = new Set(['get_app','get_window','observe_window','screenshot','list_apps','list_windows','ax_inspect','ax_snapshot','wait']);
+function safeMutationFeedbackResult(result) {
+  const receipts = result?.execution ? [result] : result?.action_results;
+  return Array.isArray(receipts) && receipts.length > 0 && receipts.every(r => {
+    const e = r?.execution;
+    return e?.cleanup?.completed === true && ['sent','not_sent'].includes(e.delivery_state)
+      && (e.delivery_state === 'not_sent' || result.status === 'ok')
+      && e.mutation_blocked !== true && e.background_tail?.pending !== true;
+  }) && result?.task_continuation?.current_resource_mutation_allowed !== false;
+}
 
 export const CLOSE_REPLACED = 4000;
 export const CLOSE_UNPAIRED = 4001;
@@ -132,15 +144,21 @@ export class Hub {
       const missing = [...required].filter(capability => !conn.capabilities.includes(capability));
       if (missing.length) return Promise.resolve({ error: 'capability_unavailable', missing_capabilities: missing, dispatch_state: 'not_sent' });
     }
+    const mutation = messageType === 'action.request' && (req.actions || []).some(a => !FEEDBACK_READS.has(a?.type))
+      || messageType === 'file.request' && req.op?.startsWith('upload_');
     return new Promise((resolve) => {
       let dispatchState = 'not_sent';
       const timer = setTimeout(() => {
         conn.pending.delete(req.call_id);
+        if (mutation && dispatchState !== 'not_sent') markFeedbackUncertain(conn);
         resolve({ error: 'device_timeout', dispatch_state: dispatchState });
       }, this.cfg.callTimeoutMs);
       const receive = (v) => {
         clearTimeout(timer);
         conn.pending.delete(req.call_id);
+        if (!v.lost && !feedbackNativeOutcomesSafe(v.result)) markFeedbackUncertain(conn);
+        if (mutation && (v.lost ? dispatchState !== 'not_sent'
+          : messageType === 'file.request' ? v.result?.status !== 'ok' : !safeMutationFeedbackResult(v.result))) markFeedbackUncertain(conn);
         resolve(v.lost ? { error: 'device_offline', message: 'connection lost during call', dispatch_state: dispatchState } : { result: v.result });
       };
       receive.responseType = messageType === 'file.request' ? 'file.result' : messageType === 'diagnostics.request' ? 'diagnostics.result' : 'action.result';

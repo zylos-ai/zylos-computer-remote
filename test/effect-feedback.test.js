@@ -13,7 +13,7 @@ const target = {bundle_id:'example.fixture',pid:123,window_id:456};
 const actions = [{type:'act_window',handle:'PRIVATE_BINDING',observation_id:'PRIVATE_TOKEN',action:{type:'click',x:1,y:2}}];
 const observe = [{type:'observe_window',handle:'PRIVATE_BINDING'}];
 const mutation = () => ({status:'ok',executed:1,action_results:[{type:'act_window',handle:'PRIVATE_BINDING',target,delivery_state:'sent',execution:{delivery_state:'sent',cleanup:{completed:true}}}]});
-const observation = () => ({status:'ok',executed:1,observation:{handle:'PRIVATE_BINDING',target,visual_actionable:true,screenshot:{b64:'PRIVATE_PIXELS'},ax:{value:'PRIVATE_VALUE'},content_freshness:{status:'unverified'},capture_metadata:{on_current_space:true}}});
+const observation = () => ({status:'ok',executed:1,observation:{handle:'PRIVATE_BINDING',target,visual_actionable:true,screenshot:{b64:'PRIVATE_PIXELS'},ax:{complete:true,target,nodes:[{ref:'PRIVATE_REF',role:'AXWindow',value:'PRIVATE_VALUE'}]},content_freshness:{status:'unverified'},capture_metadata:{on_current_space:true}}});
 
 function unit() {
  const dir=fs.mkdtempSync(path.join(os.tmpdir(),'effect-test-'));let now=10000;

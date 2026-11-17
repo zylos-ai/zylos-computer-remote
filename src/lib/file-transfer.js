@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { markFeedbackUncertain } from './effect-feedback.js';
 
 export const FILE_CAPABILITY = 'file_transfer_v1';
 export const FILE_WRITE_CAPABILITY = 'file_transfer_write_v1';
@@ -80,10 +81,12 @@ export function createFileRequests({ resolveDevice, hub, now = Date.now }) {
     if (params.op === 'stat') opening.set(device, (opening.get(device) || 0) + 1);
     if (params.op === 'upload_begin') starting.set(device, (starting.get(device) || 0) + 1);
     const pause = JSON.stringify(conn.pause ?? null);
+    let dispatched = false, confirmed = false;
     try {
       const callId = crypto.randomUUID();
+      dispatched = true;
       const response = await hub.dispatch(device, { call_id: callId, session_id: session, ...params }, 'file.request');
-      if (response.error) { if (upload) upload.uncertain ||= response.dispatch_state !== 'not_sent'; return failure(device, response.error, 'File request did not complete; no automatic retry', response.error === 'device_timeout' ? 504 : 503); }
+      if (response.error) { if (response.dispatch_state === 'not_sent') dispatched = false; if (upload) upload.uncertain ||= response.dispatch_state !== 'not_sent'; return failure(device, response.error, 'File request did not complete; no automatic retry', response.error === 'device_timeout' ? 504 : 503); }
       if (hub.live(device) !== conn || conn.state !== 'idle' || JSON.stringify(conn.pause ?? null) !== pause || (hub.sessions && hub.sessions.get(device)?.id !== session)) { if (upload) upload.uncertain = true; return failure(device, 'file_connection_changed', 'Client connection or pause state changed'); }
       const result = response.result;
       if (!result || typeof result !== 'object' || result.status !== 'ok') { if (upload) upload.uncertain = true; return { device_id: device, status_code: 403, body: result && typeof result === 'object' ? result : { status: 'error', error: { code: 'invalid_file_result', message: 'Invalid file response' } } }; }
@@ -110,8 +113,10 @@ export function createFileRequests({ resolveDevice, hub, now = Date.now }) {
         if (result.upload_id !== params.upload_id || result.size !== upload.size || result.sha256 !== upload.sha256 || result.committed !== true) { upload.uncertain = true; return failure(device, 'invalid_file_result', 'Invalid upload commit acknowledgement; inspect destination read-only', 502); }
         uploads.delete(key);
       } else if (params.op === 'upload_abort') uploads.delete(key);
+      confirmed = true;
       return { device_id: device, status_code: 200, body: { ...result, call_id: callId, session_id: session } };
     } finally {
+      if (uploadOp && dispatched && !confirmed) markFeedbackUncertain(conn);
       if (source) source.busy = false;
       if (upload) upload.busy = false;
       for (const [op, counts] of [['stat', opening], ['upload_begin', starting]]) if (params.op === op) { const count = (counts.get(device) || 1) - 1; if (count) counts.set(device, count); else counts.delete(device); }
