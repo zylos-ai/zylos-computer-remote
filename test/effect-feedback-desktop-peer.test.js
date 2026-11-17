@@ -1,0 +1,63 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { EventEmitter } from 'node:events';
+import path from 'node:path';
+import { pathToFileURL } from 'node:url';
+import { startService, cli, sleep } from './helpers.js';
+const peerRoot=process.env.COMPUTER_REMOTE_DESKTOP_PEER_ROOT;
+test('real desktop Controller/Executor/WindowOperations focus then bound paste yields provenance-linked feedback',
+ {skip:!peerRoot?'Set COMPUTER_REMOTE_DESKTOP_PEER_ROOT to the intended desktop checkout':false},async()=>{
+ const load=relative=>import(pathToFileURL(path.join(peerRoot,relative)).href);
+ const [{AppController},{GatewayClient},{pair,memoryStore}]=await Promise.all([load('src/core/controller.js'),load('src/core/gateway.js'),load('src/core/identity.js')]);
+ const svc=await startService();let controller;
+ const target={bundle_id:'example.feedback',pid:123,window_id:456},owner={bundle_id:'example.owner',pid:124};
+ const identity={...target,process_start_identity:'fixture-birth',window_identity:'fixture-birth:456',geometry:{x:0,y:0,width:200,height:100},scale:1,pointer_coordinate_contract:'window_points_v1'};
+ let front=owner.bundle_id,value='before',inputCalls=0;
+ const helper=new EventEmitter(),calls=[];
+ helper.info={capabilities:['app_window_handles_v1','window_observation_v1','background_window_paste_plain_text','foreground_window_paste_v1','strict_background_pointer_v1']};
+ helper.request=async(method,params={})=>{
+  calls.push(method);
+  if(method==='apps')return{frontmost:front,apps:[target,owner].map(a=>({...a,active:a.bundle_id===front}))};
+  if(method==='watch_user_input')return{available:true,reason:'healthy',tap_location:'session'};
+  if(method==='activate_app'){front=params.bundle_id;return{ok:true,pid:target.pid,mechanism:'NSRunningApplicationActivate',activation_requested:true,activation_requests_attempted:1,effect:'unverified',automatic_replay_allowed:false};}
+  if(method==='semantic_windows')return{bundle_id:target.bundle_id,pid:target.pid,windows:[{...target,cg_window_id:target.window_id,role:'AXWindow',subrole:'AXStandardWindow'}]};
+  if(method==='window_identity')return structuredClone(identity);
+  if(method==='semantic_snapshot')return{snapshot_id:'fixture-snapshot',complete:true,target,nodes:[{ref:'fixture-field',role:'AXTextArea',value}]};
+  if(method==='capture_window')return{b64:'eA==',width:200,height:100,scale:1,target:structuredClone(identity),capture_frame:{...identity.geometry,coordinate_space:'screen_points',verified:true,source:'cg_window_bounds+exact_id_capture'},framing_validation:'exact_id_uniform_scale',capture_metadata:{on_current_space:true}};
+  if(method==='foreground_window_paste'){
+   inputCalls++;value=params.text;
+   return{mechanism:'CGEventKey:foreground_paste',delivery_state:'sent',transaction:{guard_cleanup:{completed:true},events_posted:4},clipboard:{restoration:'completed'}};
+  }
+  throw new Error('Unexpected isolated helper method '+method);
+ };
+ const until=async predicate=>{for(let i=0;i<200;i++){if(await predicate())return;await sleep(10);}assert.fail('isolated peer did not reach expected state');};
+ try{
+  const id=await pair({server:svc.deviceURL,code:(await cli(svc,['pair-code'])).json.code,deviceName:'Feedback fixture',clientVersion:'0.1.9'});
+  controller=new AppController({helper,identityStore:memoryStore(id.toJSON()),grantStore:{load:()=>({[target.bundle_id]:'always',[owner.bundle_id]:'always'}),save:()=>assert.fail('unexpected grant write')},auditDir:path.join(svc.dir,'audit'),clientVersion:'0.1.9',approvalMode:'automatic',settleMs:0,ui:{ask:()=>assert.fail('unexpected authorization'),confirm:()=>assert.fail('unexpected confirmation'),appName:v=>v}});
+  controller.permissions={screen:true,accessibility:true,input_monitoring:true};controller.connect();
+  assert.ok(controller.gateway instanceof GatewayClient);
+  await until(()=>controller.conn==='online');await until(async()=>(await cli(svc,['devices'])).json.devices[0].state==='idle');
+  const act=async actions=>{
+   const r=await cli(svc,['act',JSON.stringify(actions),'--device',id.deviceID,'--no-screenshot']);
+   assert.equal(r.code,0,JSON.stringify(r.json));return r.json;
+  };
+  const focused=await act([{type:'focus_app',bundle_id:target.bundle_id}]);
+  assert.equal(focused.action_results[0].execution.cleanup.requirement,'not_required');
+  assert.equal(focused.action_results[0].execution.cleanup.completed,true);
+  const bound=await act([{type:'get_window',bundle_id:target.bundle_id,pid:target.pid,window_id:target.window_id}]);
+  const handle=bound.window_handle.handle;
+  const before=await act([{type:'observe_window',handle}]);
+  const pasted=await act([{type:'act_window',handle,observation_id:before.observation.observation_id,action:{type:'paste',text:'fictional changed text',delivery_mode:'foreground'}}]);
+  assert.equal(pasted.action_results[0].execution.delivery_state,'sent');
+  assert.equal(pasted.action_results[0].execution.cleanup.completed,true);assert.equal(inputCalls,1);
+  const after=await act([{type:'observe_window',handle}]);assert.equal(after.observation.ax.nodes[0].value,'fictional changed text');
+  await until(async()=>(await cli(svc,['devices'])).json.devices[0].state==='idle');
+  const feedback=await cli(svc,['history-feedback',JSON.stringify({history_id:pasted.history.history_id,evidence_history_id:after.history.history_id,verdict:'verified',method:'visual_and_accessibility'}),'--device',id.deviceID]);
+  assert.equal(feedback.code,0,JSON.stringify(feedback.json));assert.equal(feedback.json.record.effect_verified,true);
+  assert.equal(feedback.json.record.effect_feedback.semantic_verification,'agent_attested');
+  assert.equal(inputCalls,1,'feedback dispatches no input');
+  assert.equal(controller.paused,false);assert.equal(controller.stopped,false);
+  const written=await cli(svc,['history','--device',id.deviceID,'--effect','verified']);assert.equal(written.json.calls.length,1);
+  assert.ok(calls.includes('foreground_window_paste'));
+ }finally{controller?.gateway?.stop();await svc.stop();}
+});

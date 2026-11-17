@@ -15,7 +15,12 @@ function safeMutationFeedbackResult(result) {
   const receipts = result?.execution ? [result] : result?.action_results;
   return Array.isArray(receipts) && receipts.length > 0 && receipts.every(r => {
     const e = r?.execution;
-    return e?.cleanup?.completed === true && ['sent','not_sent'].includes(e.delivery_state)
+    const c = e?.cleanup;
+    const typedCleanup = c?.requirement === undefined || c.requirement === 'not_required'
+      && c.reason === 'synchronous_running_app_activation_has_no_release_or_restore_scope'
+      && c.attempted === false && r.type === 'focus_app' && r.mechanism === 'NSRunningApplicationActivate'
+      && e.delivery_state === 'sent';
+    return c?.completed === true && typedCleanup && ['sent','not_sent'].includes(e.delivery_state)
       && (e.delivery_state === 'not_sent' || result.status === 'ok')
       && e.mutation_blocked !== true && e.background_tail?.pending !== true;
   }) && result?.task_continuation?.current_resource_mutation_allowed !== false;

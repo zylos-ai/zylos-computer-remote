@@ -124,3 +124,17 @@ test('real API refuses positive and negative feedback during pending action and 
   }
  }finally{dev.close();await svc.stop();}
 });
+
+
+test('typed cleanup N/A is accepted only for the new exact foreground activation receipt; old null remains unknown',async()=>{
+ for(const mode of ['new','old_null','wrong_type','wrong_mechanism','wrong_reason']){
+  const hub=new Hub({callTimeoutMs:100},{info(){}}),c=readyConnection();hub.register(c);
+  const receipt={type:'focus_app',mechanism:'NSRunningApplicationActivate',execution:{delivery_state:'sent',cleanup:{attempted:false,completed:true,requirement:'not_required',reason:'synchronous_running_app_activation_has_no_release_or_restore_scope'}}};
+  if(mode==='old_null')receipt.execution.cleanup={attempted:null,completed:null};
+  if(mode==='wrong_type')receipt.type='type';if(mode==='wrong_mechanism')receipt.mechanism='NSWorkspaceActivate';
+  if(mode==='wrong_reason')receipt.execution.cleanup.reason='unknown';
+  const pending=hub.dispatch(c.deviceId,{call_id:'activation-marker',actions:[{type:'focus_app',bundle_id:target.bundle_id}]});
+  hub.deliver(c,{call_id:'activation-marker',status:'ok',action_results:[receipt]});await pending;
+  assert.equal(feedbackReady(c),mode==='new',mode);
+ }
+});
