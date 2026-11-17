@@ -8,7 +8,8 @@ const pause = { epoch: 'diagnostics-test', generation: 0, reason: null, emergenc
 const fixture = () => ({ schema_version: 1, scope: 'updater', sampled_at: '2026-01-01T00:00:00.000Z',
   client: { version: '0.1.8', build: { id: '20260101.000000Z', commit: 'a'.repeat(40) }, platform: 'darwin', arch: 'arm64' },
   updater: { initialized: true, enabled: false, reason: 'not_developer_id_signed', feed_configured: true,
-    signature: { checked: true, valid: false, developer_id: false, team_id: null }, location: 'applications',
+    signature: { checked: true, valid: false, developer_id: false, team_id: null,
+      verification: { status: 'failed', duration_ms: 123 }, inspection: { status: 'not_checked', duration_ms: null } }, location: 'applications',
     check: { status: 'unsupported', checked_at: null, error_code: null, latest: null, available: null },
     operation: { state: 'idle', error_code: null } }, retention: 'current_process',
   recent_events: [{ at: '2026-01-01T00:00:00.000Z', event: 'unavailable', code: 'not_developer_id_signed' }] });
@@ -27,6 +28,22 @@ test('updater snapshot is reconstructed from allowlisted fields, never console/e
   for (const corrupt of [{ ...raw, schema_version: 2 }, { ...raw, scope: 'files' }, { ...raw, sampled_at: secret }, { ...raw, retention: 'forever' }]) {
     assert.equal(safeUpdaterDiagnostics(corrupt), null);
   }
+  const signature = raw.updater.signature;
+  signature.verification = { status: 'timed_out', duration_ms: 15012.4, stderr: secret };
+  signature.inspection = { status: secret, duration_ms: 120001, path: secret };
+  raw.recent_events = [{ at: raw.sampled_at, event: 'signature_verification', code: 'signature_timed_out', message: secret },
+    { at: raw.sampled_at, event: 'signature_inspection', code: 'signature_unavailable', stack: secret }];
+  const phases = safeUpdaterDiagnostics(raw);
+  assert.deepEqual(phases.updater.signature.verification, { status: 'timed_out', duration_ms: 15012 });
+  assert.deepEqual(phases.updater.signature.inspection, { status: 'not_checked', duration_ms: null });
+  assert.deepEqual(phases.recent_events.map(event => event.code), ['signature_timed_out', 'signature_unavailable']);
+  raw.recent_events = [{ at: raw.sampled_at, event: 'local_check_requested', code: null },
+    { at: raw.sampled_at, event: 'check_unavailable', code: 'updater_unavailable' },
+    { at: raw.sampled_at, event: 'startup_check_requested', code: null }];
+  assert.deepEqual(safeUpdaterDiagnostics(raw).recent_events, raw.recent_events);
+  assert.equal(JSON.stringify(phases).includes(secret), false);
+  delete signature.verification; delete signature.inspection;
+  assert.deepEqual(safeUpdaterDiagnostics(raw).updater.signature.verification, { status: 'not_checked', duration_ms: null });
 });
 
 test('diagnostics query accepts only one optional bounded device selection', () => {

@@ -6,11 +6,17 @@ const REASONS = ['initializing', 'disabled', 'not_packaged', 'unsupported_platfo
 const ERRORS = ['network_unreachable', 'network_timeout', 'http_error', 'invalid_update_metadata', 'no_update_available', 'update_version_changed', 'update_in_progress', 'update_feed_unavailable', 'update_check_in_progress', 'unknown_error'];
 const CHECK_STATES = ['idle', 'checking', 'success', 'failed', 'not_configured', 'unsupported'];
 const OPERATION_STATES = ['idle', 'interrupting', 'checking', 'downloading', 'preparing', 'restarting', 'error'];
-const EVENTS = ['initializing', 'ready', 'unavailable', 'initialization_failed', 'check_started', 'check_succeeded', 'check_failed'];
+const EVENTS = ['initializing', 'ready', 'unavailable', 'initialization_failed', 'check_started', 'check_succeeded', 'check_failed', 'signature_verification', 'signature_inspection', 'local_check_requested', 'startup_check_requested', 'check_unavailable'];
+const SIGNATURE_CODES = ['signature_passed', 'signature_failed', 'signature_timed_out', 'signature_unavailable'];
+const SIGNATURE_STATES = ['not_checked', 'passed', 'failed', 'timed_out', 'unavailable'];
 const LOCATIONS = ['applications', 'disk_image', 'translocated', 'other', 'unknown'];
 const object = value => value && typeof value === 'object' && !Array.isArray(value) ? value : {};
 const pick = (value, values) => values.includes(value) ? value : null;
 const flag = value => typeof value === 'boolean' ? value : null;
+const signaturePhase = value => ({
+  status: pick(value?.status, SIGNATURE_STATES) || 'not_checked',
+  duration_ms: Number.isFinite(value?.duration_ms) && value.duration_ms >= 0 && value.duration_ms <= 120_000 ? Math.round(value.duration_ms) : null,
+});
 const timestamp = value => {
   if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value)) return null;
   return Number.isFinite(Date.parse(value)) ? value : null;
@@ -32,7 +38,8 @@ export function safeUpdaterDiagnostics(value) {
     updater: { initialized: updater.initialized, enabled: updater.enabled, reason: pick(updater.reason, REASONS),
       feed_configured: updater.feed_configured,
       signature: { checked: signature.checked === true, valid: flag(signature.valid), developer_id: flag(signature.developer_id),
-        team_id: typeof signature.team_id === 'string' && /^[A-Z0-9]{10}$/.test(signature.team_id) ? signature.team_id : null },
+        team_id: typeof signature.team_id === 'string' && /^[A-Z0-9]{10}$/.test(signature.team_id) ? signature.team_id : null,
+        verification: signaturePhase(signature.verification), inspection: signaturePhase(signature.inspection) },
       location: pick(updater.location, LOCATIONS) || 'unknown',
       check: { status: check.status, checked_at: timestamp(check.checked_at), error_code: pick(check.error_code, ERRORS),
         latest: safeVersion(check.latest), available: flag(check.available) },
@@ -41,7 +48,7 @@ export function safeUpdaterDiagnostics(value) {
     retention: 'current_process',
     recent_events: (Array.isArray(root.recent_events) ? root.recent_events : []).slice(-20)
       .filter(event => timestamp(event?.at) && EVENTS.includes(event?.event))
-      .map(event => ({ at: timestamp(event.at), event: event.event, code: pick(event.code, [...ERRORS, ...REASONS]) })),
+      .map(event => ({ at: timestamp(event.at), event: event.event, code: pick(event.code, [...ERRORS, ...REASONS, ...SIGNATURE_CODES]) })),
   };
 }
 

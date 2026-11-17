@@ -31,8 +31,10 @@ test('actual desktop Controller/GatewayClient/cache round-trip through isolated 
       // Feed/signature outcomes are already cached. No codesign/feed probe runs
       // in this test; the real read path must not invoke either dependency.
       cache.ready({ eligibility: { enabled: false, reason: 'not_developer_id_signed' },
-        signature: { checked: true, valid: false, developerId: null, teamId: null } });
+        signature: { checked: true, valid: null, developerId: null, teamId: null,
+          verification: { status: 'timed_out', duration_ms: 15012 }, inspection: { status: 'not_checked', duration_ms: null } } });
       cache.checkUnavailable('unsupported');
+      const beforeEvents = cache.events.length;
       let reads = 0;
       controller = new AppController({ helper, identityStore: memoryStore(identity.toJSON()),
         grantStore: { load: () => ({}), save: () => assert.fail('diagnostic read changed grants') },
@@ -55,10 +57,13 @@ test('actual desktop Controller/GatewayClient/cache round-trip through isolated 
       assert.deepEqual(result.json.diagnostics, cache.snapshot());
       assert.equal(result.json.diagnostics.updater.feed_configured, true);
       assert.equal(result.json.diagnostics.updater.reason, 'not_developer_id_signed');
+      assert.deepEqual(result.json.diagnostics.updater.signature.verification, { status: 'timed_out', duration_ms: 15012 });
+      assert.deepEqual(result.json.diagnostics.updater.signature.inspection, { status: 'not_checked', duration_ms: null });
+      assert.equal(result.json.diagnostics.recent_events.some(event => event.event === 'signature_verification' && event.code === 'signature_timed_out'), true);
       assert.equal(reads, 1); assert.equal(helperCalls.length, 0); assert.equal(uiCalls.length, beforeUI);
       assert.equal(controller.pauseGeneration, beforePause); assert.equal(controller.executor.currentSession, null);
       assert.equal(controller.paused, false); assert.equal(controller.stopped, false);
-      assert.equal(cache.events.length, 2, 'query did not start a feed/signature probe or add updater events');
+      assert.equal(cache.events.length, beforeEvents, 'query did not start a feed/signature probe or add updater events');
       assert.deepEqual(wireRequests.map(request => request.type), ['diagnostics.request']);
 
       controller.running = true; controller.sendStatus();

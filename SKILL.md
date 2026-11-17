@@ -248,6 +248,12 @@ When the connected client advertises `updater_diagnostics_v1`, this reads its
 cached updater state: initialization/eligibility reason, signature check outcome,
 installation location category, configured-feed flag, latest check status/error
 code, operation state and at most 20 structured events from the current process.
+Signature verification and identity inspection have separate cached statuses
+(`not_checked`, `passed`, `failed`, `timed_out`, `unavailable`) and bounded elapsed
+milliseconds. Explicit signature timeout events can distinguish a timed-out probe
+from a completed verification failure; an unavailable probe does not prove an
+invalid signature. Missing phase details are reported as `not_checked` with no
+duration. These structured events contain no command output or arbitrary logs.
 It never starts an update check, download, installation, signature probe, app
 activation or input. It does not read arbitrary logs or files. No paths, feed
 URLs, raw console/error text, tokens or user content are returned.

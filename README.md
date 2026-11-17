@@ -34,6 +34,8 @@ Unreleased development adds `computer.js diagnostics --device DEVICE_ID` and
 It negotiates `updater_diagnostics_v1` and returns a cached, structured updater
 snapshot rather than arbitrary client logs. Reading it triggers no update check,
 download, installation or UI input. See `SKILL.md` for fields and admission rules.
+Cached signature verification and inspection phases retain separate statuses and
+bounded elapsed times, including explicit timeout events, without raw command output.
 
 Normal CLI/API calls use `background_preferred`: exact-window background actions
 first. After a read-only readiness miss or confirmed zero delivery, the agent may
