@@ -19,7 +19,8 @@ import { WINDOW_ACTIONS, normalizeWindowAction, requiredWindowCapabilities, DEVI
 import { resumePrincipal } from './resume-intent.js';
 import { createFileRequests } from './file-transfer.js';
 import { createUpdaterDiagnostics, validateDiagnosticsQuery } from './updater-diagnostics.js';
-import { historyRecord, validateHistoryQuery } from './history.js';
+import { historyRecord, validateHistoryQuery, validateEffectFeedback, summarizeHistory } from './history.js';
+import { createFeedbackProvenance, feedbackReady } from './effect-feedback.js';
 import { diagnostic, safeId, safeVersion, actionKinds, resultDiagnostic, interactionPolicy, foregroundActions, needsStrictBackgroundPointer, STRICT_BACKGROUND_POINTER, requiredPolicyCapabilities, BACKGROUND_PREFERRED_POLICY } from './diagnostics.js';
 
 const MAX_BODY = 1 << 20;
@@ -187,6 +188,7 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, n
 
   const files = createFileRequests({ resolveDevice, hub, now });
   const updaterDiagnostics = createUpdaterDiagnostics({ resolveDevice, hub });
+  const feedbackProvenance = createFeedbackProvenance();
 
   async function executeInner(body) {
     const d = resolveDevice(body.device);
@@ -303,11 +305,15 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, n
   }
 
   async function execute(body) {
+    const tracked = history && body.action === 'computer.batch';
+    const device = tracked ? resolveDevice(body.device).device_id : null, connection = tracked ? hub.live(device) : null;
+    const scope = feedbackProvenance.scope(connection), startedAt = now();
     const result = await executeInner(body);
     if (history && ['computer.batch', 'computer.list_apps'].includes(body.action)) {
       const actions = body.action === 'computer.list_apps' ? [{ type: 'list_apps' }] : body.params?.actions;
       const persistStarted = performance.now();
-      const reference = history.append(historyRecord({ deviceId: result.device_id, actions, result: result.body, app: body.params?.target_app, policy: body.params?.interaction_policy ?? 'background_preferred', now: now() }));
+      const reference = history.append(historyRecord({ deviceId: result.device_id, actions, result: result.body, app: body.params?.target_app, policy: body.params?.interaction_policy ?? 'background_preferred', verificationContext: hub.live(device) === connection && feedbackProvenance.scope(connection) === scope
+        ? feedbackProvenance.context(actions,result.body,scope,startedAt) : undefined, now: now() }));
       result.body = { ...result.body, history: reference ? { history_id: reference, persisted: true, persistence_ms: Math.max(0,performance.now()-persistStarted), reference_only: true, automatic_replay_allowed: false }
         : { persisted: false, reference_only: true, error: history.error || 'history_unavailable', automatic_replay_allowed: false } };
     }
@@ -344,7 +350,16 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, n
         const device = resolveDevice(query.device).device_id;
         if (!history) return sendJSON(res, 503, { error: 'history_unavailable' });
         const calls = history.query({ ...query, device });
-        return sendJSON(res, 200, { device_id: device, calls, reference_only: true, automatic_replay_allowed: false, requires_fresh_observation: true, effect_verification: 'receipts_do_not_verify_UI_effect' });
+        return sendJSON(res, 200, { device_id: device, calls, method_summary:summarizeHistory(calls), reference_only: true, automatic_replay_allowed: false, requires_fresh_observation: true, effect_verification: 'agent_attestation_with_validated_provenance_not_server_semantic_verification' });
+      }
+      if (req.method === 'POST' && p === '/v1/history/feedback') {
+        const body = validateEffectFeedback(await readJSON(req,4096));
+        const device = resolveDevice(body.device).device_id, connection = hub.live(device);
+        if (!connection) return sendJSON(res,503,{error:'device_offline'});
+        if (!feedbackReady(connection)) return sendJSON(res,409,{error:'client_not_ready'});
+        if (!history) return sendJSON(res,503,{error:'history_unavailable'});
+        const record = history.recordFeedback({...body,device},feedbackProvenance.scope(connection));
+        return sendJSON(res,200,{device_id:device,record,reference_only:true,automatic_replay_allowed:false,requires_fresh_observation:true});
       }
       if (req.method === 'GET' && p === '/v1/devices') return sendJSON(res, 200, { devices: store.list().map(deviceView) });
       if (req.method === 'POST' && p === '/v1/pair-code') {

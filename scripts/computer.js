@@ -8,6 +8,7 @@
  *   computer.js health                           gateway liveness only; no screenshot/input
  *   computer.js diagnostics [--device ID]        cached read-only updater diagnostics; no update check
  *   computer.js history [--device ID] [--app BUNDLE] [--action KIND] [--status STATUS] [--limit 20] [--call ID]
+ *   computer.js history-feedback '<json>' [--device ID] explicit verdict linked to fresh bound observation
  *   computer.js screenshot [--device ID] [--app BUNDLE]
  *   computer.js act '<json>' [--device ID] [--app BUNDLE] [--no-screenshot] [--allow-foreground]
  *        <json> = [actions...]  or  {"actions":[...], "target_app"?, "task_hint"?, "screenshot_after"?}
@@ -35,7 +36,7 @@ import { buildBatchParams, interpretExecute } from '../src/lib/actions.js';
 import { foregroundActions } from '../src/lib/diagnostics.js';
 import { pullFile } from './file-pull.js';
 import { pushFile } from './file-push.js';
-import { validateHistoryQuery } from '../src/lib/history.js';
+import { validateHistoryQuery, validateEffectFeedback } from '../src/lib/history.js';
 import { CliTiming, timingOptions, readTimingSummary } from './cli-timing.js';
 
 let activeTiming = null;
@@ -99,6 +100,7 @@ export function parseArgs(argv) {
     else if (a === '--output') opts.output = argv[++i];
     else if (a === '--path') opts.path = argv[++i];
     else if (a === '--action') opts.action = argv[++i];
+    else if (a === '--effect') opts.effect = argv[++i];
     else if (a === '--status') opts.status = argv[++i];
     else if (a === '--limit') opts.limit = argv[++i];
     else if (a === '--call') opts.callId = argv[++i];
@@ -154,9 +156,16 @@ const COMMANDS = {
   },
   history: async o => {
     const search = new URLSearchParams();
-    for (const [key, value] of Object.entries({ device: o.device, app: o.app, action: o.action, status: o.status, limit: o.limit, call_id: o.callId })) if (value !== undefined) search.set(key,value);
+    for (const [key, value] of Object.entries({ device: o.device, app: o.app, action: o.action, status: o.status, effect:o.effect, limit: o.limit, call_id: o.callId })) if (value !== undefined) search.set(key,value);
     validateHistoryQuery(search);
     return call('GET', `/v1/history?${search}`);
+  },
+  'history-feedback': async o => {
+    if (o._.length !== 2 || Object.keys(o).some(k=>!['_','device'].includes(k))) throw Object.assign(new Error('history-feedback needs one JSON object and optional --device'),{code:'invalid_effect_feedback'});
+    let body;
+    try { body=JSON.parse(o._[1]); } catch { throw Object.assign(new Error('Invalid effect feedback JSON'),{code:'invalid_effect_feedback'}); }
+    if (o.device !== undefined) body={...body,device:o.device};
+    return call('POST','/v1/history/feedback',validateEffectFeedback(body));
   },
   screenshot: async (o) => {
     const params = { actions: [{ type: 'screenshot' }], screenshot_after: false };

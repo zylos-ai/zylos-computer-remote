@@ -214,7 +214,7 @@ paths/URLs, coordinates, handles or observation tokens. App bundle IDs are exact
 application identities, not free-form labels.
 
 Use the history to select a method to investigate, then bind and observe the
-current exact target afresh. Every record is `effect_verified:false`,
+current exact target afresh. New records default to `effect_verified:false`,
 `automatic_replay_allowed:false`, `requires_fresh_observation:true`. An `ok`
 receipt is not proof of an actual UI effect, current authorization, current
 foreground ownership, a cleared Stop, completed late cleanup or a reusable input
@@ -235,6 +235,49 @@ the existing file; calls may still execute with `history.persisted:false`.
 History does not silently repair or overwrite an unsafe store. Existing execution
 phase timings exclude the subsequent history write; `history.persistence_ms` in
 the current successful response reports that added persistence cost.
+
+## Explicit effect feedback
+
+An `ok` receipt remains unverified until the agent separately observes the actual
+result. For a single successful bound mutation with complete cleanup, use a later
+successful `observe_window` on the same exact binding and current connection, inspect
+that returned evidence, then explicitly report what it showed:
+
+```bash
+node "$C" history-feedback '{"history_id":"MUTATION_HISTORY_UUID","evidence_history_id":"OBSERVATION_HISTORY_UUID","verdict":"verified","method":"visual"}' --device DEVICE_ID
+node "$C" history --device DEVICE_ID --app example.fixture --action click --effect verified
+```
+
+The two UUIDs come from each call's `history.history_id`, not its handle,
+observation token, task text or screenshots. `method` is `visual`, `accessibility`
+or `visual_and_accessibility`; report only the evidence actually inspected.
+Use `not_observed` or `unknown` when the intended effect was absent or uncertain;
+those verdicts need no observation reference. Do not submit scene content.
+
+The gateway validates evidence provenance and chronology: one bound mutation,
+known successful delivery and cleanup, same exact opaque binding and live control
+scope, observation started after completion, observation no older than 30 seconds,
+mutation no older than five minutes, and no intervening mutation. Explicit stale
+or off-Space observations are ineligible. This cannot prove pixels were repainted
+or that the agent interpreted them correctly. A positive record therefore says
+`source:local_agent_attestation`, `semantic_verification:agent_attested` and
+`provenance_validated:true`; it is not independent server semantic verification.
+A successful receipt alone, a failed cleanup or uncertain delivery can never be
+promoted. Feedback does not clear any resource barrier, grant, Pause or Stop.
+
+Feedback writes require current pairing, a live known unpaused client and the
+same connection/control scope as the operation. They perform no device action,
+create no input authority and store no text, paths, coordinates, raw handles,
+observation tokens, screenshots or AX content. Historical entries remain useful
+across restarts, but cannot receive new positive feedback under a different
+connection. Old records lacking provenance remain unreviewed. `--effect` accepts
+`verified`, `not_observed`, `unknown` or `unreviewed`.
+
+`method_summary` groups only the returned bounded history records by application,
+action descriptors, policy and receipt methods, with separate agent-attested,
+negative, unknown, unreviewed and non-ok counts. It is a descriptive reference,
+not an automatically recommended or replayable workflow. Bind and observe the
+current target afresh before any new action; feedback never authorizes replay.
 
 ## Permission probes and timing
 
