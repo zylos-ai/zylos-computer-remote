@@ -214,8 +214,8 @@ export class OperationHistory {
         && r.recorded_at_ms >= target.recorded_at_ms && r.recorded_at_ms <= this.now())) throw feedbackError('feedback_intervening_mutation');
     }
     const nextFeedback = feedback({verdict,method,source:'local_agent_attestation',recorded_at_ms:this.now(),evidence_history_id:evidence?.history_id ?? null});
-    // A duplicate acknowledgement is idempotent; a contradictory later report is
-    // explicit new evidence and replaces the verdict without changing the receipt.
+    // An updated explicit attestation replaces only the verdict. The raw receipt
+    // remains intact, and no input authorization is created or repaired.
     const next = clean({...target,effect_feedback:nextFeedback});
     if (!this._persist(this._bounded(this.records.map(r=>r.history_id===history_id?next:r)))) throw fail(this.error || 'history_unavailable');
     return clean(next);
