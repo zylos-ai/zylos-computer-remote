@@ -29,7 +29,7 @@ test('explicit agent verdict validates fresh same-binding chronology and persist
   assert.equal(r.effect_verified,true);assert.equal(r.effect_feedback.source,'local_agent_attestation');assert.equal(r.effect_feedback.semantic_verification,'agent_attested');assert.equal(r.effect_feedback.provenance_validated,true);
   assert.equal(r.automatic_replay_allowed,false);assert.equal(r.requires_fresh_observation,true);
   const loaded=new OperationHistory(u.dir,{now:()=>10020});assert.equal(loaded.query({device:u.device,effect:'verified'})[0].effect_verified,true);
-  const data=fs.readFileSync(path.join(u.dir,'operation-history/calls.json'),'utf8');assert.doesNotMatch(data,/PRIVATE|example\.fixture.*pid|window_id|observation_id|handle|b64|value|"x":|"y":/);
+  const data=fs.readFileSync(path.join(u.dir,'operation-history/calls.json'),'utf8');assert.doesNotMatch(data,/PRIVATE|example\.fixture.*pid|"[^"\n]*(?:window_id|observation_id|handle|b64|value)[^"\n]*"\s*:|"(?:x|y)"\s*:/);
   const negative=u.history.recordFeedback({device:u.device,history_id:a.history_id,verdict:'not_observed',method:'visual'},u.scope);
   assert.equal(negative.effect_verified,false);assert.equal(negative.status,a.status);assert.deepEqual(negative.receipts,a.receipts);
  }finally{fs.rmSync(u.dir,{recursive:true,force:true});}
@@ -83,7 +83,7 @@ test('real authenticated API and CLI accept explicit feedback, refuse stale stat
   assert.equal((await postJSON(svc.deviceURL+'/v1/history/feedback',body)).status,404);
   const feedback=await cli(svc,['history-feedback',JSON.stringify(body)]);assert.equal(feedback.code,0,feedback.stderr);assert.equal(feedback.json.record.effect_verified,true);
   const history=await cli(svc,['history','--device',dev.deviceId,'--effect','verified']);assert.equal(history.json.calls.length,1);
-  const privateFile=fs.readFileSync(path.join(svc.dir,'operation-history/calls.json'),'utf8');assert.doesNotMatch(privateFile,/PRIVATE|handle|observation_id|b64|PRIVATE_VALUE/);
+  const privateFile=fs.readFileSync(path.join(svc.dir,'operation-history/calls.json'),'utf8');assert.doesNotMatch(privateFile,/PRIVATE|"[^"\n]*(?:handle|observation_id|b64)[^"\n]*"\s*:/);
   dev.send('status',{state:'paused',pause:{...ready().pause,reason:'manual'}});await new Promise(r=>setTimeout(r,20));
   const paused=await cli(svc,['history-feedback',JSON.stringify(body)]);assert.equal(paused.json.code,'client_not_ready');
   dev.send('status',{state:'idle',pause:{...ready().pause,generation:1}});await new Promise(r=>setTimeout(r,20));

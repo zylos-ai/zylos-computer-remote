@@ -110,8 +110,8 @@ export function validateActions(actions, maxBatch, targetApp = null) {
       if (a.pid !== undefined && !(Number.isInteger(a.pid) && a.pid > 0)) return `actions[${i}].pid must be a positive integer`;
       if (a.window_id !== undefined && !(Number.isInteger(a.window_id) && a.window_id > 0)) return `actions[${i}].window_id must be a positive CGWindowID`;
     }
-    if (a.type === 'ax_snapshot' && a.max_depth !== undefined && !(Number.isInteger(a.max_depth) && a.max_depth >= 0 && a.max_depth <= 8)) return `actions[${i}].max_depth must be 0..8`;
-    if (a.type === 'ax_snapshot' && a.max_nodes !== undefined && !(Number.isInteger(a.max_nodes) && a.max_nodes >= 1 && a.max_nodes <= 256)) return `actions[${i}].max_nodes must be 1..256`;
+    if (a.type === 'ax_snapshot' && a.max_depth !== undefined && !(Number.isInteger(a.max_depth) && a.max_depth >= 0 && a.max_depth <= 32)) return `actions[${i}].max_depth must be 0..32`;
+    if (a.type === 'ax_snapshot' && a.max_nodes !== undefined && !(Number.isInteger(a.max_nodes) && a.max_nodes >= 1 && a.max_nodes <= 1024)) return `actions[${i}].max_nodes must be 1..1024`;
     if (a.type === 'ax_snapshot' && a.bundle_id !== undefined && !(typeof a.bundle_id === 'string' && a.bundle_id)) return `actions[${i}].bundle_id must be a non-empty string`;
     if (a.type === 'ax_snapshot' && a.pid !== undefined && !(Number.isInteger(a.pid) && a.pid > 0)) return `actions[${i}].pid must be a positive integer`;
     if (a.type === 'ax_snapshot' && a.window_id !== undefined && !(typeof a.window_id === 'string' && a.window_id)) return `actions[${i}].window_id must be a non-empty AX window id`;
