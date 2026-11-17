@@ -238,6 +238,29 @@ the current successful response reports that added persistence cost.
 
 ## Permission probes and timing
 
+### Read-only updater diagnostics
+
+```bash
+node "$C" diagnostics --device DEVICE_ID
+```
+
+When the connected client advertises `updater_diagnostics_v1`, this reads its
+cached updater state: initialization/eligibility reason, signature check outcome,
+installation location category, configured-feed flag, latest check status/error
+code, operation state and at most 20 structured events from the current process.
+It never starts an update check, download, installation, signature probe, app
+activation or input. It does not read arbitrary logs or files. No paths, feed
+URLs, raw console/error text, tokens or user content are returned.
+
+The query uses the existing authenticated loopback agent lane and the currently
+paired connection. Pause/Stop and unknown pause state refuse the query; an active
+task can continue while its cached metadata is read. The query does not create,
+refresh or end an action session. A changed connection/pause state invalidates a
+pending reply, and only one query per device can be pending. Older clients return
+`capability_unavailable`; updating remote alone does not add client diagnostics.
+Events are not a historical log across restarts, and a healthy update feed does
+not prove that the installed client is eligible for updating.
+
 Ordinary new-client requests return missing permission immediately. To explicitly
 wait for owner-local authorization, pass `authorization_wait_ms` (integer 0..60000)
 in the `act` object. An explicit value requires `authorization_probe_v1` at the

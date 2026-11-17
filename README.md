@@ -29,6 +29,12 @@ See `SKILL.md` for agent usage. Tests: `npm test` (JS simulated device +
 cws-connect Go `cmd/fake-device`, built from `feat/computer-use-device-gateway`;
 the Go test is skipped when Go or the repo is unavailable).
 
+Unreleased development adds `computer.js diagnostics --device DEVICE_ID` and
+`GET /v1/diagnostics?device=DEVICE_ID` on the authenticated loopback agent lane.
+It negotiates `updater_diagnostics_v1` and returns a cached, structured updater
+snapshot rather than arbitrary client logs. Reading it triggers no update check,
+download, installation or UI input. See `SKILL.md` for fields and admission rules.
+
 Normal CLI/API calls use `background_preferred`: exact-window background actions
 first. After a read-only readiness miss or confirmed zero delivery, the agent may
 briefly focus the target, bind/observe readiness, restore the prior foreground

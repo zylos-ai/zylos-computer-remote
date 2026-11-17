@@ -6,6 +6,7 @@
  *   computer.js pair-code [--name NAME]          one-shot pairing code (10 min)
  *   computer.js devices                          paired Macs, online / last seen
  *   computer.js health                           gateway liveness only; no screenshot/input
+ *   computer.js diagnostics [--device ID]        cached read-only updater diagnostics; no update check
  *   computer.js history [--device ID] [--app BUNDLE] [--action KIND] [--status STATUS] [--limit 20] [--call ID]
  *   computer.js screenshot [--device ID] [--app BUNDLE]
  *   computer.js act '<json>' [--device ID] [--app BUNDLE] [--no-screenshot] [--allow-foreground]
@@ -129,6 +130,12 @@ const COMMANDS = {
   },
   devices: async () => call('GET', '/v1/devices'),
   health: async () => call('GET', '/v1/health'),
+  diagnostics: async o => {
+    if (o._.length !== 1 || Object.keys(o).some(key => !['_', 'device'].includes(key))) throw Object.assign(new Error('diagnostics accepts only --device'), { code: 'invalid_diagnostics_query' });
+    const search = new URLSearchParams(o.device === undefined ? {} : { device: o.device });
+    const data = await call('GET', `/v1/diagnostics${search.size ? `?${search}` : ''}`);
+    return { device_id: data.device_id, ok: data.status_code === 200 && data.body?.status === 'ok', ...data.body };
+  },
   history: async o => {
     const search = new URLSearchParams();
     for (const [key, value] of Object.entries({ device: o.device, app: o.app, action: o.action, status: o.status, limit: o.limit, call_id: o.callId })) if (value !== undefined) search.set(key,value);

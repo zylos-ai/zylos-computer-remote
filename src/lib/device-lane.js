@@ -182,6 +182,9 @@ export function createDeviceLane({ cfg, store, codes, limiter, hub, log, now = D
         case 'file.result':
           hub.deliver(conn, m, 'file.result');
           break;
+        case 'diagnostics.result':
+          hub.deliver(conn, m, 'diagnostics.result');
+          break;
         case 'action.result':
           if (!hub.deliver(conn, m)) diagnostic(log, 'unmatched_action_result', { device_id: safeId(conn.deviceId), call_id: safeId(m.call_id) });
           break;

@@ -7,6 +7,7 @@
 import crypto from 'node:crypto';
 import { requiredWindowCapabilities } from './window-actions.js';
 import { diagnostic, safeId, requiredPolicyCapabilities } from './diagnostics.js';
+import { UPDATER_DIAGNOSTICS_CAPABILITY } from './updater-diagnostics.js';
 
 export const CLOSE_REPLACED = 4000;
 export const CLOSE_UNPAIRED = 4001;
@@ -124,6 +125,7 @@ export class Hub {
   dispatch(deviceId, req, messageType = 'action.request') {
     const conn = this.live(deviceId);
     if (!conn) return Promise.resolve({ error: 'device_offline', dispatch_state: 'not_sent' });
+    if (messageType === 'diagnostics.request' && !conn.capabilities.includes(UPDATER_DIAGNOSTICS_CAPABILITY)) return Promise.resolve({ error: 'capability_unavailable', dispatch_state: 'not_sent' });
     if (messageType === 'file.request' && (!conn.capabilities.includes('file_transfer_v1') || (req.op?.startsWith('upload_') && !conn.capabilities.includes('file_transfer_write_v1')))) return Promise.resolve({ error: 'capability_unavailable', dispatch_state: 'not_sent' });
     if (messageType === 'action.request') {
       const required = new Set([...requiredWindowCapabilities(req.actions || []), ...requiredPolicyCapabilities(req.interaction_policy), ...(req.required_capabilities || []), ...(req.authorization_wait_ms !== undefined ? ['authorization_probe_v1'] : []), ...((req.actions || []).some(a => a.type === 'type' && a.delivery_mode === 'foreground' && a.window_id !== undefined) ? ['foreground_window_text_v1'] : [])]);
@@ -141,7 +143,7 @@ export class Hub {
         conn.pending.delete(req.call_id);
         resolve(v.lost ? { error: 'device_offline', message: 'connection lost during call', dispatch_state: dispatchState } : { result: v.result });
       };
-      receive.responseType = messageType === 'file.request' ? 'file.result' : 'action.result';
+      receive.responseType = messageType === 'file.request' ? 'file.result' : messageType === 'diagnostics.request' ? 'diagnostics.result' : 'action.result';
       receive.sessionId = req.session_id;
       conn.pending.set(req.call_id, receive);
       // A WebSocket send attempt cannot prove receipt or native delivery.
