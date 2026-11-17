@@ -138,3 +138,20 @@ test('typed cleanup N/A is accepted only for the new exact foreground activation
   assert.equal(feedbackReady(c),mode==='new',mode);
  }
 });
+
+
+test('only complete source witnessed bound rejection avoids new feedback uncertainty; prior uncertainty is never cleared',async()=>{
+ for(const mode of ['new','old_null','proof_missing','events_unknown','wrong_code','sent','prior_unknown']){
+  const hub=new Hub({callTimeoutMs:100},{info(){}}),c=readyConnection();hub.register(c);
+  if(mode==='prior_unknown')c.effectFeedbackUncertain=true;
+  const execution={delivery_state:'not_sent',events_posted:0,events_posted_known:true,mutation_dispatch:{attempted:false,proof:'bound_window_delivery_callback_not_entered'},cleanup:{requirement:'not_required',reason:'bound_window_rejected_before_native_mutation_dispatch',attempted:false,completed:true}};
+  const result={call_id:'rejected-bound',status:'error',error:{code:'stale_observation'},task_continuation:{current_resource_mutation_allowed:false},action_results:[{type:'act_window',failed:true,execution}]};
+  if(mode==='old_null'){execution.cleanup={attempted:null,completed:null};delete execution.mutation_dispatch;execution.events_posted=null;execution.events_posted_known=false;}
+  if(mode==='proof_missing')delete execution.mutation_dispatch;
+  if(mode==='events_unknown')execution.events_posted_known=false;
+  if(mode==='wrong_code'){result.error.code='delivery_uncertain';result.task_continuation.current_resource_mutation_allowed=true;}
+  if(mode==='sent')execution.delivery_state='sent';
+  const pending=hub.dispatch(c.deviceId,{call_id:result.call_id,actions:action});hub.deliver(c,result);await pending;
+  assert.equal(feedbackReady(c),mode==='new',mode);
+ }
+});

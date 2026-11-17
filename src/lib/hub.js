@@ -13,17 +13,33 @@ import { markFeedbackUncertain, feedbackNativeOutcomesSafe } from './effect-feed
 const FEEDBACK_READS = new Set(['get_app','get_window','observe_window','screenshot','list_apps','list_windows','ax_inspect','ax_snapshot','wait']);
 function safeMutationFeedbackResult(result) {
   const receipts = result?.execution ? [result] : result?.action_results;
+  const noDispatch = Array.isArray(receipts) && receipts.length > 0
+    && ['stale_observation','stale_handle'].includes(result?.error?.code)
+    && receipts.every(r => r.type === 'act_window' && r.failed === true
+      && r.execution?.cleanup?.requirement === 'not_required'
+      && r.execution.cleanup.reason === 'bound_window_rejected_before_native_mutation_dispatch'
+      && r.execution.cleanup.attempted === false && r.execution.cleanup.completed === true
+      && r.execution.delivery_state === 'not_sent' && r.execution.events_posted === 0
+      && r.execution.events_posted_known === true && r.execution.mutation_dispatch?.attempted === false
+      && r.execution.mutation_dispatch?.proof === 'bound_window_delivery_callback_not_entered');
   return Array.isArray(receipts) && receipts.length > 0 && receipts.every(r => {
     const e = r?.execution;
     const c = e?.cleanup;
-    const typedCleanup = c?.requirement === undefined || c.requirement === 'not_required'
+    const activationWithoutCleanup = c?.requirement === 'not_required'
       && c.reason === 'synchronous_running_app_activation_has_no_release_or_restore_scope'
       && c.attempted === false && r.type === 'focus_app' && r.mechanism === 'NSRunningApplicationActivate'
       && e.delivery_state === 'sent';
+    const boundRejectedBeforeDispatch = ['stale_observation','stale_handle'].includes(result?.error?.code)
+      && c?.requirement === 'not_required'
+      && c.reason === 'bound_window_rejected_before_native_mutation_dispatch' && c.attempted === false
+      && r.type === 'act_window' && r.failed === true && e.delivery_state === 'not_sent'
+      && e.events_posted === 0 && e.events_posted_known === true
+      && e.mutation_dispatch?.attempted === false && e.mutation_dispatch?.proof === 'bound_window_delivery_callback_not_entered';
+    const typedCleanup = c?.requirement === undefined || activationWithoutCleanup || boundRejectedBeforeDispatch;
     return c?.completed === true && typedCleanup && ['sent','not_sent'].includes(e.delivery_state)
       && (e.delivery_state === 'not_sent' || result.status === 'ok')
       && e.mutation_blocked !== true && e.background_tail?.pending !== true;
-  }) && result?.task_continuation?.current_resource_mutation_allowed !== false;
+  }) && (result?.task_continuation?.current_resource_mutation_allowed !== false || noDispatch);
 }
 
 export const CLOSE_REPLACED = 4000;

@@ -14,7 +14,7 @@ test('real desktop Controller/Executor/WindowOperations focus then bound paste y
  const identity={...target,process_start_identity:'fixture-birth',window_identity:'fixture-birth:456',geometry:{x:0,y:0,width:200,height:100},scale:1,pointer_coordinate_contract:'window_points_v1'};
  let front=owner.bundle_id,value='before',inputCalls=0;
  const helper=new EventEmitter(),calls=[];
- helper.info={capabilities:['app_window_handles_v1','window_observation_v1','background_window_paste_plain_text','foreground_window_paste_v1','strict_background_pointer_v1']};
+ helper.info={capabilities:['background_window_click','app_window_handles_v1','window_observation_v1','background_window_paste_plain_text','foreground_window_paste_v1','strict_background_pointer_v1']};
  helper.request=async(method,params={})=>{
   calls.push(method);
   if(method==='apps')return{frontmost:front,apps:[target,owner].map(a=>({...a,active:a.bundle_id===front}))};
@@ -47,7 +47,15 @@ test('real desktop Controller/Executor/WindowOperations focus then bound paste y
   const bound=await act([{type:'get_window',bundle_id:target.bundle_id,pid:target.pid,window_id:target.window_id}]);
   const handle=bound.window_handle.handle;
   const before=await act([{type:'observe_window',handle}]);
-  const pasted=await act([{type:'act_window',handle,observation_id:before.observation.observation_id,action:{type:'paste',text:'fictional changed text',delivery_mode:'foreground'}}]);
+  controller.executor.windowOperations.now = () => Date.now() + 31_000;
+  const rejected=await cli(svc,['act',JSON.stringify([{type:'act_window',handle,observation_id:before.observation.observation_id,action:{type:'click',x:10,y:10}}]),'--device',id.deviceID,'--no-screenshot']);
+  assert.equal(rejected.code,2);assert.equal(rejected.json.error.code,'stale_observation');
+  const rejectionReceipt=rejected.json.action_results[0].execution;
+  assert.equal(rejectionReceipt.events_posted,0);assert.equal(rejectionReceipt.cleanup.completed,true);
+  assert.equal(rejectionReceipt.cleanup.reason,'bound_window_rejected_before_native_mutation_dispatch');
+  assert.equal(inputCalls,0,'expired observation never entered native mutation helper');
+  const renewed=await act([{type:'observe_window',handle}]);
+  const pasted=await act([{type:'act_window',handle,observation_id:renewed.observation.observation_id,action:{type:'paste',text:'fictional changed text',delivery_mode:'foreground'}}]);
   assert.equal(pasted.action_results[0].execution.delivery_state,'sent');
   assert.equal(pasted.action_results[0].execution.cleanup.completed,true);assert.equal(inputCalls,1);
   const after=await act([{type:'observe_window',handle}]);assert.equal(after.observation.ax.nodes[0].value,'fictional changed text');

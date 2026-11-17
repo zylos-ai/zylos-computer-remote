@@ -275,6 +275,12 @@ acknowledgement blocks all feedback writes on that connection, including negativ
 verdicts. An idle status or late reply does not clear this feedback-only marker.
 Reconnection changes provenance scope; it never clears native resource hazards or
 authorizes replay, and old records cannot acquire new feedback under the new scope.
+A new bound-window stale observation/handle rejection can carry explicit
+source-derived `mutation_dispatch` proof that its delivery callback was never
+entered, with zero events and cleanup marked not required. That exact proof does
+not create a new feedback uncertainty block. It does not clear any existing block,
+rewrite older unknown receipts, grant input readiness or permit replay. Observe
+and plan a new action under the current recovery contract.
 Read-only history queries remain available. Feedback performs no device action,
 create no input authority and store no text, paths, coordinates, raw handles,
 observation tokens, screenshots or AX content. Historical entries remain useful
