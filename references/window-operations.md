@@ -264,3 +264,7 @@ setup. A gap after observation can include image processing, transport, model
 reasoning, commentary and scheduling; do not attribute all of it to the client,
 network or model without instrumentation. Do not sum overlapping inclusive phases
 or describe one run as an absolute minimum.
+
+## Explicit exact-window capture backend
+
+A client advertising `exact_window_capture_backend_v1` accepts an optional `capture_backend` on `observe_window`, with only `screencapture_cli` and `screencapturekit`. Omission keeps automatic routing. Explicit selection makes one exact-bound-window capture attempt with no fallback or observation retry. Live capability admission is repeated at dispatch; old or reconnected helpers cannot silently ignore the selection. The CLI validates bounded requested/actual selection metadata before saving a raster, and retains matching canonical and screenshot metadata. No backend proves app content freshness or clears an older unknown action/cleanup outcome. Bind and observe afresh for every step; never promote a foreign provider window into input or capture authority.

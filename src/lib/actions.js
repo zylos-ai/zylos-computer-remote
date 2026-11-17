@@ -1,3 +1,4 @@
+import { exactCaptureMetadata, exactCaptureFailure } from './exact-capture-metadata.js';
 // Agent-side action normalization and result interpretation. Copied (not
 // imported) from zylos-openmax-computer-use src/cli/computer.js so both
 // surfaces accept the same shapes: wire-protocol §6 actions pass through, and
@@ -324,7 +325,7 @@ export function saveScreenshot(shot, callId) {
 }
 
 /** Turn the execute envelope {status_code, body} into the agent-facing result. */
-export function interpretExecute(data, { save = saveScreenshot } = {}) {
+export function interpretExecute(data, { save = saveScreenshot, captureBackend } = {}) {
   const statusCode = Number(data?.status_code) || 0;
   let body = data?.body;
   if (typeof body === 'string') { try { body = JSON.parse(body); } catch { body = { error: body }; } }
@@ -339,7 +340,10 @@ export function interpretExecute(data, { save = saveScreenshot } = {}) {
   }
   if (body.native_outcomes !== undefined) out.native_outcomes = safeNativeOutcomes(body.native_outcomes, { includeBundle: true });
   if (body.frontmost_app) out.frontmost_app = body.frontmost_app;
-  if (body.error && typeof body.error === 'object') out.error = body.error;
+  if (body.error && typeof body.error === 'object') {
+    const captureSelection = exactCaptureFailure(body.error.details?.capture_selection, captureBackend);
+    out.error = captureSelection ? { code: body.error.code, message: String(body.error.message || body.error.code).slice(0, 500), details: { capture_selection: captureSelection } } : body.error;
+  }
   else if (body.message) out.error = { code: status, message: body.message };
   if (Array.isArray(body.apps)) out.apps = body.apps;
   if (Array.isArray(body.windows)) out.windows = body.windows;
@@ -362,13 +366,27 @@ export function interpretExecute(data, { save = saveScreenshot } = {}) {
     'scene_assurance', 'source_count', 'sources'].some(key => Object.hasOwn(nestedMetadata, key));
   const observationProof = hasSceneProof || nestedMetadata?.backend === 'authorized_window_composite'
     ? maskedCaptureMetadata(nestedMetadata) : null;
+  // Verify canonical and nested exact-window evidence before saving any raster.
+  const hasRaster = !!body.observation?.screenshot?.b64;
+  // An explicit read-only refusal has no successful capture proof. Never let
+  // its legacy/raw canonical object bypass the allowlist without a raster.
+  if (captureBackend !== undefined && !hasRaster && (body.observation?.capture_metadata != null || nestedMetadata != null)) throw Object.assign(new Error('Explicit capture refusal contains unproved capture metadata'), { code: 'capture_failed' });
+  const canonicalExact = exactCaptureMetadata(body.observation?.capture_metadata, hasRaster ? captureBackend : undefined);
+  const nestedExact = exactCaptureMetadata(nestedMetadata, hasRaster ? captureBackend : undefined);
+  if (canonicalExact || nestedExact) {
+    if (!canonicalExact || !nestedExact || JSON.stringify(canonicalExact) !== JSON.stringify(nestedExact)) throw Object.assign(new Error('Exact-window capture metadata disagrees across observation'), { code: 'capture_failed' });
+  }
+  const selectionFailure = exactCaptureFailure(body.observation?.screenshot_error?.capture_selection, captureBackend);
   if (body.observation && typeof body.observation === 'object') {
     const { screenshot, ...metadata } = body.observation;
+    if (canonicalExact) metadata.capture_metadata = canonicalExact;
+    else if (captureBackend !== undefined) metadata.capture_metadata = null;
+    if (selectionFailure) metadata.screenshot_error = { ...metadata.screenshot_error, capture_selection: selectionFailure };
     out.observation = metadata;
     if (screenshot?.b64) out.observation.screenshot = {
       path: save(screenshot, body.call_id), width: screenshot.width, height: screenshot.height,
       scale: screenshot.scale, mime: screenshot.mime || 'image/png',
-      ...(observationProof ? { capture_metadata: observationProof } : {}),
+      ...(observationProof || nestedExact ? { capture_metadata: observationProof || nestedExact } : {}),
     };
   }
   if (body.screenshot?.b64) {
