@@ -1,6 +1,6 @@
 ---
 name: computer-remote
-version: 0.1.3
+version: 0.1.4
 description: >-
   Drive the owner's Mac directly: take screenshots, click, double-click, drag,
   scroll, type text, press shortcuts, switch apps and list running apps through
@@ -47,8 +47,8 @@ dependencies: []
 
 Use the paired OpenMax Computer Use menu-bar client through `scripts/computer.js`.
 
-**Compatibility:** gateway 0.1.3 pairs with desktop 0.1.7 for the new issue #4
-features. Existing operations remain capability-negotiated through the
+**Compatibility:** gateway 0.1.4 pairs with desktop 0.1.8 and retains the
+capability contracts introduced by gateway 0.1.3 and desktop 0.1.7. Existing operations remain capability-negotiated through the
 advertised action and policy capabilities. Inspect `devices` and `capabilities`; an installed
 version or successful dispatch does not establish live effect acceptance.
 An offline device can report a stale client version and omits live pause/permission
@@ -65,6 +65,29 @@ node $C act '<json actions>' --device DEVICE_ID --no-screenshot
 Use `--device` when selection is ambiguous. Output is JSON: exit 0 means the
 request completed, exit 2 means a non-ok device result, exit 1 means usage or
 transport failure. Inspect the result; success alone does not prove UI effect.
+
+## Choose the task route before input
+
+Distinguish a requested result from a requested UI reproduction. When the result
+is to place existing files on the client, first inspect file-transfer capabilities
+and authorized roots. Prefer fetching an ordinarily accessible source on the agent
+and pushing new files to an existing writable root over repeating browser Save
+dialogs. Keep browser downloads when the user requests that exact workflow or the
+source depends on the browser session. Do not export browser credentials or use
+agent-side fetching to evade access controls. See [file transfer](references/file-transfer.md).
+
+For complete text, consider one supported insertion and verify the entire result,
+including Unicode, newlines and duplication. When the user explicitly requests
+copy/paste, use the explicit paste transaction where supported; ordinary foreground
+UI Copy/Paste is a separate authorized route and changes the user's clipboard.
+Do not silently substitute paste for typing or split text without a semantic or
+input-budget reason. See [text and execution planning](references/window-operations.md#text-and-execution-planning).
+
+Execute one mutation, inspect its delivery/cleanup, then obtain a read-only
+observation in the same orchestration turn when useful. Inspect that observation
+before another mutation. Avoid redundant discovery and repeated deliberation on
+unchanged verified state; do not batch blind input or skip required observations.
+Keep progress messages outside timing-critical gaps when practical.
 
 ## Background preferred: choose a route and keep the task moving
 

@@ -39,6 +39,20 @@ transport to evade a refusal. If a transfer fails, inspect the error and obtain
 fresh permission/source state before a new request. Old clients return an
 unsupported-capability result; do not infer support from a version number.
 
+## Choosing transfer instead of browser Save
+
+Use agent-side fetch plus upload when the user needs the files on the client,
+the source is ordinarily accessible to the agent, and the live root has a WRITE
+grant. Choose unique destination names, verify each upload's integrity result,
+then use the application UI to select the transferred files. Transfer completion
+does not prove that the application attached them.
+
+Keep browser Save when reproducing that UI workflow is the task or the content
+requires the browser's authenticated session. Do not extract session credentials,
+bypass source access controls or infer directory grants from screen permission.
+When comparing speed, identify which route ran and include transfer and final
+application verification time; do not compare it as the same UI benchmark.
+
 ## Agent-to-client upload
 
 Push additionally requires `file_transfer_write_v1` and an explicit local WRITE

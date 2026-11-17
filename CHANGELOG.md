@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.4] - 2026-11-17
+
+- Clarify when to prefer authorized file upload over reproducing browser Save.
+- Explain complete-text insertion, explicit paste and ordinary foreground UI Copy/Paste, including clipboard effects and uncertain-input barriers.
+- Reduce avoidable agent roundtrips without skipping fresh observations or effect checks; distinguish call time from inter-call gaps in reports.
+- Guidance and version metadata only; no native focus, visibility or capture fix is claimed.
+
 ## [0.1.3] - 2026-11-16
 
 - Add private, bounded operation history with authenticated CLI/API queries by
