@@ -270,3 +270,24 @@ or describe one run as an absolute minimum.
 A client advertising `exact_window_capture_backend_v1` accepts an optional `capture_backend` on `observe_window`, with only `screencapture_cli` and `screencapturekit`. Omission keeps automatic routing. Explicit selection makes one exact-bound-window capture attempt with no fallback or observation retry. Live capability admission is repeated at dispatch; old or reconnected helpers cannot silently ignore the selection. The CLI validates bounded requested/actual selection metadata before saving a raster, and retains matching canonical and screenshot metadata. No backend proves app content freshness or clears an older unknown action/cleanup outcome. Bind and observe afresh for every step; never promote a foreign provider window into input or capture authority.
 
 Capture failures can retain bounded native `capture_geometry` (expected frame and raster dimensions/scale) and `sck_sample` (sample validity/readiness, capped counts and fixed known-field/type/status classifications). Both CLI error and automatic attempt metadata are sanitized before output or image saving. These diagnostics contain no attachment dictionary, arbitrary key or raw image; they do not grant a visual token, prove freshness, or relax exact geometry. SCK ScreenshotManager samples without the required actual same-sample metadata remain unsupported.
+
+## Strict AX diagnostic comparison
+
+When `strict_ax_observation_v1` is advertised, bind with
+`get_window {bundle_id,pid,window_id,ax_read_only:true}`, then observe that handle
+with `observe_window {handle,ax_read_only:true}`. The strict mode skips AX provider
+opt-in writes and preparation waits, and persists on the handle if the observation
+later omits the flag. It can be combined with `keyboard_diagnostics:true` when that
+separate capability is available. Ordinary observation behavior is unchanged.
+
+Strict results have `diagnostic_only:true` and `input_authority:false`. They may
+include an image, but never an actionable observation token or permission to call
+`act_window`. Missing capability/acknowledgment fails closed. A successful strict
+read remains a comparison sample; it never clears old uncertain input or cleanup,
+provides effect-feedback provenance, or authorizes replay.
+
+This mode guarantees no AX provider opt-in writes, no activation and no input
+authority. Existing semantic-window/snapshot/capture timeouts may still trigger a
+graceful helper restart and tail revocation. Do not treat a timeout as continuity
+or cleanup proof, clear a resource barrier, or replay input. Verify helper/control
+scope before using a subsequent comparison; cancellation isolation is unchanged.

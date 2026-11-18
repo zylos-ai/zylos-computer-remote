@@ -43,6 +43,8 @@ export function createFeedbackProvenance() {
     const a = actions[0];
     if (!['act_window','observe_window'].includes(a.type) || typeof a.handle !== 'string' || !a.handle || a.handle.length > 256) return undefined;
     const observation = a.type === 'observe_window', r = observation ? result?.observation : result?.action_results?.length === 1 ? result.action_results[0] : null;
+    // Strict diagnostic reads never acquire feedback or input provenance.
+    if (r?.ax_read_only === true || r?.diagnostic_only === true || r?.input_authority === false) return undefined;
     const target = r?.target;
     if (r?.handle !== a.handle || !safeBundle(target?.bundle_id) || !Number.isSafeInteger(target?.pid) || target.pid <= 0
       || !Number.isSafeInteger(target?.window_id) || target.window_id <= 0) return undefined;

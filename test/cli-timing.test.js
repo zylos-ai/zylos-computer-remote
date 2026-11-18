@@ -88,7 +88,12 @@ test('real CLI opt-in measures delayed HTTP, large screenshot processing and saf
   assert.ok(timing.elapsed_ms >= timing.phase_ms.http_to_headers + timing.phase_ms.response_decode);
   assert.equal(timing.call_id,'cccccccc-cccc-4ccc-8ccc-cccccccccccc');
   const safe=JSON.stringify(timing);
-  for (const forbidden of ['owner-private-fixture-title','fixture-token','fixture-device',dir,'base64','b64','screenshot']) assert.ok(!safe.includes(forbidden));
+  for (const forbidden of ['owner-private-fixture-title','fixture-token','fixture-device',dir,'base64','screenshot']) assert.ok(!safe.includes(forbidden));
+  // UUIDs may legitimately contain the hex substring b64; only a payload key
+  // violates this assertion.
+  assert.doesNotMatch(safe, /"b64"\s*:/);
+  assert.doesNotMatch('{"timing_id":"a4391e85-ca10-498f-b646-1393fec222e4"}', /"b64"\s*:/);
+  assert.match('{"b64":"fixture-payload"}', /"b64"\s*:/);
   assert.equal(timed.stderr,'');
   let rejected;
   try { await run(process.execPath,[...args,'--timing-workflow','private-label'],{env}); } catch(e) { rejected=e; }

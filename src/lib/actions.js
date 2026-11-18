@@ -1,3 +1,4 @@
+import { sanitizeStrictAxObservationResult } from './strict-ax-observation.js';
 import { sanitizeKeyboardDiagnosticResult } from './keyboard-diagnostics-result.js';
 import {sanitizeForegroundOwnerResult} from './foreground-owner-result.js';
 import { exactCaptureMetadata, exactCaptureFailure, exactCaptureDiagnostics } from './exact-capture-metadata.js';
@@ -122,6 +123,7 @@ function normalizeUntil(a, i) {
 export function normalizeAction(a, i = 0) {
   if (!a || typeof a !== 'object' || Array.isArray(a)) throw bad(`actions[${i}] must be an object`);
   const t = a.type || a.action;
+  if (Object.hasOwn(a, 'ax_read_only') && !['get_window', 'observe_window'].includes(t)) throw bad('ax_read_only is only supported by get_window and observe_window');
   if (WINDOW_ACTIONS.has(t)) return normalizeWindowAction({ ...a, type: t });
   switch (t) {
     case 'screenshot': return { type: 'screenshot' };
@@ -332,11 +334,12 @@ export function saveScreenshot(shot, callId) {
 }
 
 /** Turn the execute envelope {status_code, body} into the agent-facing result. */
-export function interpretExecute(data, { save = saveScreenshot, captureBackend, keyboardDiagnostics = false, foregroundOwner = false } = {}) {
+export function interpretExecute(data, { save = saveScreenshot, captureBackend, keyboardDiagnostics = false, foregroundOwner = false, strictAx = {} } = {}) {
   const statusCode = Number(data?.status_code) || 0;
   let body = data?.body;
   if (typeof body === 'string') { try { body = JSON.parse(body); } catch { body = { error: body }; } }
   body = body && typeof body === 'object' ? body : {};
+  body = sanitizeStrictAxObservationResult(body, strictAx);
   body = sanitizeKeyboardDiagnosticResult(body, keyboardDiagnostics);
   body = sanitizeForegroundOwnerResult(body, foregroundOwner);
 

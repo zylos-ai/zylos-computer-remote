@@ -108,6 +108,8 @@ test('changed managed file or directory invalidates cache and never follows the 
 });
 
 test('authenticated loopback history API/CLI records safe receipts, isolates devices and never dispatches history', async () => {
+  assert.doesNotMatch('{"call_id":"a4391e85-ca10-498f-b646-1393fec222e4"}', /"b64"\s*:/);
+  assert.match('{"b64":"fixture-payload"}', /"b64"\s*:/);
   const svc=await startService(),dev=new SimDevice({baseURL:svc.deviceURL});
   try{
     await dev.pair((await cli(svc,['pair-code'])).json.code);await dev.connect({capabilities:['background_preferred_policy_v1','window_actions_v1','app_window_handles_v1','window_observation_v1','background_window_type_text']});
@@ -124,7 +126,7 @@ test('authenticated loopback history API/CLI records safe receipts, isolates dev
     assert.equal(history.code,0,history.stderr);assert.equal(history.json.calls.length,2);assert.ok(history.json.calls.some(r=>r.history_id===result.json.history.history_id));assert.ok(history.json.calls.some(r=>r.history_id===bound.json.history.history_id));
     assert.equal(history.json.calls.find(r=>r.history_id===result.json.history.history_id).actions[0].delivery_mode,'foreground');assert.equal(history.json.calls[0].effect_verified,false);
     assert.equal(history.json.automatic_replay_allowed,false);assert.equal(history.json.requires_fresh_observation,true);assert.equal(dev.requests.length,before);
-    const file=path.join(svc.dir,'operation-history/calls.json');assert.doesNotMatch(fs.readFileSync(file,'utf8'),/SECRET|text|target_app|task_hint|observation_id|handle|b64/);
+    const file=path.join(svc.dir,'operation-history/calls.json');assert.doesNotMatch(fs.readFileSync(file,'utf8'),/SECRET|text|target_app|task_hint|observation_id|handle|"b64"\s*:/);
     const bad=await cli(svc,['history','--limit','100000']);assert.equal(bad.code,1);assert.equal(dev.requests.length,before);
     const missing=await cli(svc,['history','--device',other]);assert.equal(missing.json.code,'unknown_device');
   }finally{dev.close();await svc.stop();}

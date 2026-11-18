@@ -12,6 +12,7 @@
 //   POST /v1/unpair    {device}         forget a device and close its socket (4001)
 
 import http from 'node:http';
+import { StrictAxObservationScope, strictAxObservationFailure } from './strict-ax-observation.js';
 import { sanitizeKeyboardDiagnosticResult, keyboardDiagnosticFailure } from './keyboard-diagnostics-result.js';
 import {sanitizeForegroundOwnerResult,foregroundOwnerFailure} from './foreground-owner-result.js';
 import crypto from 'node:crypto';
@@ -67,6 +68,7 @@ export function validateActions(actions, maxBatch, targetApp = null) {
   if (actions.length > maxBatch) return `at most ${maxBatch} actions per call`;
   for (const [i, a] of actions.entries()) {
     if (!a || typeof a !== 'object' || Array.isArray(a)) return `actions[${i}] must be an object`;
+    if (Object.hasOwn(a, 'ax_read_only') && !['get_window', 'observe_window'].includes(a.type)) return `actions[${i}].ax_read_only is only supported by get_window and observe_window`;
     if (!ACTION_TYPES.has(a.type)) return `actions[${i}].type ${JSON.stringify(a.type)} is not supported`;
     if (WINDOW_ACTIONS.has(a.type)) {
       try { normalizeWindowAction(a); } catch (error) { return `actions[${i}]: ${error.message}`; }
@@ -191,6 +193,7 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, n
   const files = createFileRequests({ resolveDevice, hub, now });
   const updaterDiagnostics = createUpdaterDiagnostics({ resolveDevice, hub });
   const feedbackProvenance = createFeedbackProvenance();
+  const strictAxScope = new StrictAxObservationScope();
 
   async function executeInner(body) {
     const d = resolveDevice(body.device);
@@ -249,9 +252,13 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, n
       || p.required_capabilities.length > 64 || p.required_capabilities.some(c => typeof c !== 'string' || !/^[a-z][a-z0-9_]{0,127}$/.test(c)))) {
       return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_actions', message: 'required_capabilities must be bounded capability names' } };
     }
+    const conn = hub.live(d.device_id);
+    try { actions = strictAxScope.prepare(conn, hub.sessions.get(d.device_id)?.id, actions); }
+    catch (error) { return {device_id:d.device_id,status_code:400,body:{status:'error',executed:0,
+      error:{code:error.code || 'bad_request',message:error.message},delivery_state:'not_sent',automatic_replay_allowed:false,
+      task_continuation:{current_resource_mutation_allowed:false,automatic_replay_allowed:false,foreground_escalation:'forbidden'}}}; }
     const required = [...new Set([...requiredWindowCapabilities(actions), ...requiredPolicyCapabilities(policy), ...(p.required_capabilities || []), ...(p.authorization_wait_ms !== undefined ? ['authorization_probe_v1'] : []), ...(actions.some(a => a.type === 'type' && a.delivery_mode === 'foreground' && a.window_id !== undefined) ? ['foreground_window_text_v1'] : []),
       ...(needsStrictBackgroundPointer(actions, policy) ? [STRICT_BACKGROUND_POINTER] : [])])];
-    const conn = hub.live(d.device_id);
     const missing = conn ? required.filter(capability => !conn.capabilities.includes(capability)) : [];
     if (missing.length) {
       const refusal = capabilityRefusal(d.device_id, missing);
@@ -267,6 +274,7 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, n
     const s = hub.session(d.device_id, actions.length, t);
     if (s.rateLimited) return { device_id: d.device_id, status_code: 429, body: { error: 'rate_limited' } };
 
+    const strictState = strictAxScope.state(conn, s.id);
     const callId = crypto.randomUUID();
     const req = {
       call_id: callId,
@@ -304,6 +312,12 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, n
         dispatch_state: ['not_sent', 'attempted', 'sent'].includes(r.dispatch_state) ? r.dispatch_state : null });
       return { device_id: d.device_id, status_code: code, body: { call_id: callId, session_id: s.id, error: r.error, ...(r.message ? { message: r.message } : {}), gateway_timing_ms: gatewayTiming(), ...transportFailureEvidence(r) } };
     }
+    try {
+      const strictResponse = r.result?.window_handle?.ax_read_only === true || r.result?.observation?.ax_read_only === true;
+      if ((actions.some(a => a.ax_read_only === true) || strictResponse)
+        && (hub.live(d.device_id) !== conn || hub.sessions.get(d.device_id)?.id !== s.id)) throw new Error('Strict observation scope changed');
+      r.result = strictAxScope.accept(conn, s.id, actions, r.result, strictState);
+    } catch { r.result = strictAxObservationFailure(r.result); }
     try {
       r.result = sanitizeKeyboardDiagnosticResult(r.result, actions.filter(a => a.type === 'observe_window').at(-1)?.keyboard_diagnostics === true);
     } catch {

@@ -1,6 +1,7 @@
 // Shared window action contract. Keep this self-contained module byte-identical
 // in the desktop client, local gateway and OpenMax CLI; no action aliases here.
 export const WINDOW_ACTION_CONTRACT = 'window_actions_v1';
+export const STRICT_AX_OBSERVATION_CAPABILITY = 'strict_ax_observation_v1';
 export const KEYBOARD_DIAGNOSTICS_CAPABILITY = 'exact_window_keyboard_diagnostics_v1';
 export const CAPTURE_BACKEND_CAPABILITY = 'exact_window_capture_backend_v1';
 export const CAPTURE_BACKENDS = Object.freeze(['screencapture_cli', 'screencapturekit']);
@@ -40,16 +41,19 @@ export function normalizeWindowAction(a) {
       if (a.type === 'launch_app' && a.activate !== false) throw bad('launch_app requires activate:false');
       return { type: a.type, bundle_id: token(a.bundle_id, 'bundle_id'), ...(a.type === 'launch_app' ? { activate: false } : {}) };
     case 'get_window':
-      fields(a, ['type', 'bundle_id', 'app_handle', 'pid', 'window_id']);
+      fields(a, ['type', 'bundle_id', 'app_handle', 'pid', 'window_id', 'ax_read_only']);
+      if (a.ax_read_only !== undefined && a.ax_read_only !== true) throw bad('ax_read_only must be true when supplied');
       if ((a.bundle_id !== undefined) === (a.app_handle !== undefined)) throw bad('get_window requires exactly one of bundle_id or app_handle');
       return { type: a.type, ...(a.app_handle !== undefined ? { app_handle: token(a.app_handle, 'app_handle') } : { bundle_id: token(a.bundle_id, 'bundle_id') }),
         ...(a.pid !== undefined ? { pid: positive(a.pid, 'pid') } : {}),
-        ...(a.window_id !== undefined ? { window_id: positive(a.window_id, 'window_id') } : {}) };
+        ...(a.window_id !== undefined ? { window_id: positive(a.window_id, 'window_id') } : {}),
+        ...(a.ax_read_only === true ? { ax_read_only: true } : {}) };
     case 'observe_window':
-      fields(a, ['type', 'handle', 'capture_backend', 'keyboard_diagnostics']);
+      fields(a, ['type', 'handle', 'capture_backend', 'keyboard_diagnostics', 'ax_read_only']);
+      if (a.ax_read_only !== undefined && a.ax_read_only !== true) throw bad('ax_read_only must be true when supplied');
       if (a.keyboard_diagnostics !== undefined && a.keyboard_diagnostics !== true) throw bad('keyboard_diagnostics must be true when supplied');
       if (a.capture_backend !== undefined && !CAPTURE_BACKENDS.includes(a.capture_backend)) throw bad('capture_backend must be screencapture_cli|screencapturekit');
-      return { type: a.type, handle: token(a.handle, 'handle'), ...(a.capture_backend !== undefined ? { capture_backend: a.capture_backend } : {}), ...(a.keyboard_diagnostics === true ? { keyboard_diagnostics: true } : {}) };
+      return { type: a.type, handle: token(a.handle, 'handle'), ...(a.capture_backend !== undefined ? { capture_backend: a.capture_backend } : {}), ...(a.keyboard_diagnostics === true ? { keyboard_diagnostics: true } : {}), ...(a.ax_read_only === true ? { ax_read_only: true } : {}) };
     case 'act_window': {
       fields(a, ['type', 'handle', 'observation_id', 'action']);
       const op = a.action;
@@ -108,6 +112,7 @@ export function requiredWindowCapabilities(actions) {
   for (const action of actions) {
     if (!WINDOW_ACTIONS.has(action?.type)) continue;
     const a = normalizeWindowAction(action);
+    if (a.ax_read_only === true) required.add(STRICT_AX_OBSERVATION_CAPABILITY);
     if (a.type === 'get_foreground_owner') { required.add('foreground_owner_snapshot_v1'); continue; }
     if (a.type === 'act_window') required.add(WINDOW_ACTION_CONTRACT);
     if (a.type === 'get_app' || a.type === 'get_window') required.add('app_window_handles_v1');

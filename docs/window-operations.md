@@ -120,3 +120,32 @@ samples cannot be published as agreement. A read timeout does not restart the
 helper or revoke unrelated restoration tails. Stop/EOF and mutation cancellation
 retain their existing cancellation behavior. Capability negotiation and source
 tests establish transport support, not live app acceptance or input readiness.
+
+## Strict AX diagnostic observations
+
+With `strict_ax_observation_v1`, `get_window` and `observe_window` accept
+`ax_read_only:true`. The matched helper skips provider opt-in writes and web-tree
+materialization preparation. Ordinary observations retain their existing behavior.
+
+```json
+{"type":"get_window","bundle_id":"example.app","pid":123,"window_id":456,"ax_read_only":true}
+```
+
+Observe the returned handle with `ax_read_only:true`; strict bindings also retain
+that mode when the later observation omits the flag. A strict handle never accepts
+`act_window`. Strict results carry `ax_read_only:true`, `diagnostic_only:true` and
+`input_authority:false`; observations have `observation_id:null` and
+`visual_actionable:false` even when an image is available. They do not acquire
+effect-feedback provenance or clear earlier native delivery/cleanup restrictions.
+
+The gateway checks the capability again on the live connection before dispatch.
+Missing or inconsistent acknowledgments are refused before publishing an image.
+Mode tracking is bounded and held only for the current connection, session and
+control scope; no opaque handle is persisted in history or logs.
+
+The strict guarantee covers no AX provider opt-in writes, no activation and no
+input authority. Existing semantic-window, snapshot and capture timeout handling
+can still gracefully restart the helper and revoke restoration tails. A timeout
+therefore proves neither helper continuity nor native cleanup. Keep earlier
+resource barriers in place and verify the helper/control scope before comparing
+subsequent samples; this option does not change cancellation isolation.
