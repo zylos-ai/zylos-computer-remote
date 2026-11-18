@@ -12,6 +12,7 @@
 //   POST /v1/unpair    {device}         forget a device and close its socket (4001)
 
 import http from 'node:http';
+import { sanitizeKeyboardDiagnosticResult, keyboardDiagnosticFailure } from './keyboard-diagnostics-result.js';
 import crypto from 'node:crypto';
 import { sendJSON, readJSON } from './device-lane.js';
 import { CLOSE_UNPAIRED } from './hub.js';
@@ -298,6 +299,14 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, n
       diagnostic(log, 'execute_result', { ...context, ...timing, ...resultDiagnostic({ status: 'error', error: { code: r.error } }),
         dispatch_state: ['not_sent', 'attempted', 'sent'].includes(r.dispatch_state) ? r.dispatch_state : null });
       return { device_id: d.device_id, status_code: code, body: { call_id: callId, session_id: s.id, error: r.error, ...(r.message ? { message: r.message } : {}), gateway_timing_ms: gatewayTiming(), ...transportFailureEvidence(r) } };
+    }
+    try {
+      r.result = sanitizeKeyboardDiagnosticResult(r.result, actions.filter(a => a.type === 'observe_window').at(-1)?.keyboard_diagnostics === true);
+    } catch {
+      // A malformed read-only sample must not publish a visual token/raster or
+      // acquire provenance. Preserve existing receipt facts; never label a
+      // preceding mutation as not sent or clear its resource restrictions.
+      r.result = keyboardDiagnosticFailure(r.result);
     }
     const status = typeof r.result.status === 'string' ? r.result.status : 'error';
     diagnostic(log, 'execute_result', { ...context, ...timing, ...resultDiagnostic(r.result) });

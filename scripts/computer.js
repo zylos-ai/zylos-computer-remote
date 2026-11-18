@@ -86,7 +86,7 @@ async function call(method, route, body) {
 
 async function execute(device, action, params) {
   const data = await call('POST', '/v1/execute', { device, action, params });
-  return measured('result_processing', () => ({ device_id: data.device_id, ...interpretExecute(data, { captureBackend: params?.actions?.filter(a => a.type === 'observe_window').at(-1)?.capture_backend }) }));
+  return measured('result_processing', () => ({ device_id: data.device_id, ...interpretExecute(data, { captureBackend: params?.actions?.filter(a => a.type === 'observe_window').at(-1)?.capture_backend, keyboardDiagnostics: params?.actions?.filter(a => a.type === 'observe_window').at(-1)?.keyboard_diagnostics === true }) }));
 }
 
 export function parseArgs(argv) {

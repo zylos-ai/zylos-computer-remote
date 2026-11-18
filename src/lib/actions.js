@@ -1,3 +1,4 @@
+import { sanitizeKeyboardDiagnosticResult } from './keyboard-diagnostics-result.js';
 import { exactCaptureMetadata, exactCaptureFailure, exactCaptureDiagnostics } from './exact-capture-metadata.js';
 // Agent-side action normalization and result interpretation. Copied (not
 // imported) from zylos-openmax-computer-use src/cli/computer.js so both
@@ -325,11 +326,12 @@ export function saveScreenshot(shot, callId) {
 }
 
 /** Turn the execute envelope {status_code, body} into the agent-facing result. */
-export function interpretExecute(data, { save = saveScreenshot, captureBackend } = {}) {
+export function interpretExecute(data, { save = saveScreenshot, captureBackend, keyboardDiagnostics = false } = {}) {
   const statusCode = Number(data?.status_code) || 0;
   let body = data?.body;
   if (typeof body === 'string') { try { body = JSON.parse(body); } catch { body = { error: body }; } }
   body = body && typeof body === 'object' ? body : {};
+  body = sanitizeKeyboardDiagnosticResult(body, keyboardDiagnostics);
 
   const status = body.status || (typeof body.error === 'string' ? body.error : null) || (statusCode === 200 ? 'ok' : 'error');
   const out = { ok: statusCode === 200 && status === 'ok', status_code: statusCode, status };

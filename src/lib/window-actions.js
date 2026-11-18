@@ -1,6 +1,7 @@
 // Shared window action contract. Keep this self-contained module byte-identical
 // in the desktop client, local gateway and OpenMax CLI; no action aliases here.
 export const WINDOW_ACTION_CONTRACT = 'window_actions_v1';
+export const KEYBOARD_DIAGNOSTICS_CAPABILITY = 'exact_window_keyboard_diagnostics_v1';
 export const CAPTURE_BACKEND_CAPABILITY = 'exact_window_capture_backend_v1';
 export const CAPTURE_BACKENDS = Object.freeze(['screencapture_cli', 'screencapturekit']);
 export const DEVICE_CAPABILITY_ENFORCEMENT = 'device_capability_enforcement_v1';
@@ -42,9 +43,10 @@ export function normalizeWindowAction(a) {
         ...(a.pid !== undefined ? { pid: positive(a.pid, 'pid') } : {}),
         ...(a.window_id !== undefined ? { window_id: positive(a.window_id, 'window_id') } : {}) };
     case 'observe_window':
-      fields(a, ['type', 'handle', 'capture_backend']);
+      fields(a, ['type', 'handle', 'capture_backend', 'keyboard_diagnostics']);
+      if (a.keyboard_diagnostics !== undefined && a.keyboard_diagnostics !== true) throw bad('keyboard_diagnostics must be true when supplied');
       if (a.capture_backend !== undefined && !CAPTURE_BACKENDS.includes(a.capture_backend)) throw bad('capture_backend must be screencapture_cli|screencapturekit');
-      return { type: a.type, handle: token(a.handle, 'handle'), ...(a.capture_backend !== undefined ? { capture_backend: a.capture_backend } : {}) };
+      return { type: a.type, handle: token(a.handle, 'handle'), ...(a.capture_backend !== undefined ? { capture_backend: a.capture_backend } : {}), ...(a.keyboard_diagnostics === true ? { keyboard_diagnostics: true } : {}) };
     case 'act_window': {
       fields(a, ['type', 'handle', 'observation_id', 'action']);
       const op = a.action;
@@ -108,6 +110,7 @@ export function requiredWindowCapabilities(actions) {
     else if (a.type === 'observe_window') {
       required.add('window_observation_v1');
       if (a.capture_backend !== undefined) required.add(CAPTURE_BACKEND_CAPABILITY);
+      if (a.keyboard_diagnostics === true) required.add(KEYBOARD_DIAGNOSTICS_CAPABILITY);
     }
     else if (a.type === 'launch_app') required.add('inactive_launch_v1');
     else {
