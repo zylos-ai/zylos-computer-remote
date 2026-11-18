@@ -9,7 +9,7 @@ import { actionKinds, resultDiagnostic, safeId, safePhaseTiming } from './diagno
 
 export const HISTORY_LIMITS = Object.freeze({ perDevice: 1000, global: 4000, bytes: 8 * 1024 * 1024, ttlMs: 30 * 24 * 60 * 60 * 1000, query: 100 });
 const STATUSES = ['ok', 'error', 'paused', 'blocked_by_policy', 'denied_by_user', 'needs_app_grant', 'unknown'];
-const TYPES = ['get_app','get_window','observe_window','act_window','launch_app','screenshot','click','double_click','move','drag','scroll','keypress','type','paste','wait','focus_app','list_apps','list_windows','ax_click','ax_inspect','ax_snapshot','ax_action','ax_set_value','ax_type','background_click','background_double_click','background_move','background_drag','background_scroll','background_keypress','background_type','file_roots','file_list','file_stat','file_upload'];
+const TYPES = ['get_foreground_owner','get_app','get_window','observe_window','act_window','launch_app','screenshot','click','double_click','move','drag','scroll','keypress','type','paste','wait','focus_app','list_apps','list_windows','ax_click','ax_inspect','ax_snapshot','ax_action','ax_set_value','ax_type','background_click','background_double_click','background_move','background_drag','background_scroll','background_keypress','background_type','file_roots','file_list','file_stat','file_upload'];
 const KINDS = ['click','double_click','open','move','drag','scroll','press','type','paste','focus_field','choose_file'];
 const ROUTES = ['background','foreground','accessibility','existing_background_pointer','ax_press','ax_open','ax_show_menu','native_pointer','native_keyboard','ax_selected_text'];
 const MECHANISMS = ['AXPress','AXOpen','AXShowMenu','AXSelectedText','AXMenuItem','SLEventPostToPid','CGEventPostToPid','NSRunningApplicationActivate','NSWorkspaceActivate','CGEventUnicode','CGEventKey','AXFileChooser','SLEventPostToPid:paste','CGEventKey:foreground_paste'];
@@ -210,7 +210,7 @@ export class OperationHistory {
         || this.now() - target.recorded_at_ms > 300_000) throw feedbackError('feedback_evidence_ineligible');
       // Do not let a later mutation be explained by an earlier observation.
       const targetIndex = this.records.findIndex(r=>r.history_id===target.history_id);
-      if (this.records.some((r,index) => index < targetIndex && r.device_id === device && r.actions.some(a=>!['get_app','get_window','observe_window','screenshot','list_apps','list_windows','ax_inspect','ax_snapshot','file_roots','file_list','file_stat','wait'].includes(a.type))
+      if (this.records.some((r,index) => index < targetIndex && r.device_id === device && r.actions.some(a=>!['get_foreground_owner','get_app','get_window','observe_window','screenshot','list_apps','list_windows','ax_inspect','ax_snapshot','file_roots','file_list','file_stat','wait'].includes(a.type))
         && r.recorded_at_ms >= target.recorded_at_ms && r.recorded_at_ms <= this.now())) throw feedbackError('feedback_intervening_mutation');
     }
     const nextFeedback = feedback({verdict,method,source:'local_agent_attestation',recorded_at_ms:this.now(),evidence_history_id:evidence?.history_id ?? null});

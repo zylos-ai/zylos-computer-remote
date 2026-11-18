@@ -1,4 +1,5 @@
 import { sanitizeKeyboardDiagnosticResult } from './keyboard-diagnostics-result.js';
+import {sanitizeForegroundOwnerResult} from './foreground-owner-result.js';
 import { exactCaptureMetadata, exactCaptureFailure, exactCaptureDiagnostics } from './exact-capture-metadata.js';
 // Agent-side action normalization and result interpretation. Copied (not
 // imported) from zylos-openmax-computer-use src/cli/computer.js so both
@@ -263,6 +264,11 @@ export function buildBatchParams(p) {
   if (!Array.isArray(actions) || actions.length === 0) throw bad('actions must be a non-empty array');
   if (actions.length > MAX_BATCH) throw bad(`at most ${MAX_BATCH} actions per call - split the batch`);
   const normalized = actions.map(normalizeAction);
+  if(normalized.some(a=>a.type==='get_foreground_owner')) {
+    if(normalized.length!==1||p.target_app!==undefined||p.screenshot_after!==false
+      ||(p.authorization_wait_ms!==undefined&&p.authorization_wait_ms!==0))
+      throw bad('get_foreground_owner requires one action, no target_app, screenshot_after:false and no authorization wait');
+  }
   for (let i = 0; i < normalized.length; i += 1) {
     if (['background_click', 'background_double_click', 'background_move', 'background_drag', 'background_scroll', 'background_keypress', 'background_type'].includes(normalized[i].type)
       && !normalized[i].bundle_id && !p.target_app) {
@@ -326,12 +332,13 @@ export function saveScreenshot(shot, callId) {
 }
 
 /** Turn the execute envelope {status_code, body} into the agent-facing result. */
-export function interpretExecute(data, { save = saveScreenshot, captureBackend, keyboardDiagnostics = false } = {}) {
+export function interpretExecute(data, { save = saveScreenshot, captureBackend, keyboardDiagnostics = false, foregroundOwner = false } = {}) {
   const statusCode = Number(data?.status_code) || 0;
   let body = data?.body;
   if (typeof body === 'string') { try { body = JSON.parse(body); } catch { body = { error: body }; } }
   body = body && typeof body === 'object' ? body : {};
   body = sanitizeKeyboardDiagnosticResult(body, keyboardDiagnostics);
+  body = sanitizeForegroundOwnerResult(body, foregroundOwner);
 
   const status = body.status || (typeof body.error === 'string' ? body.error : null) || (statusCode === 200 ? 'ok' : 'error');
   const out = { ok: statusCode === 200 && status === 'ok', status_code: statusCode, status };
@@ -342,6 +349,7 @@ export function interpretExecute(data, { save = saveScreenshot, captureBackend, 
   }
   if (body.native_outcomes !== undefined) out.native_outcomes = safeNativeOutcomes(body.native_outcomes, { includeBundle: true });
   if (body.frontmost_app) out.frontmost_app = body.frontmost_app;
+  if (body.foreground_owner) out.foreground_owner = body.foreground_owner;
   if (body.error && typeof body.error === 'object') {
     const captureSelection = exactCaptureFailure(body.error.details?.capture_selection, captureBackend);
     out.error = captureSelection ? { code: body.error.code, message: String(body.error.message || body.error.code).slice(0, 500), details: { capture_selection: captureSelection, ...exactCaptureDiagnostics(body.error.details) } } : body.error;

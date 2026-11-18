@@ -13,6 +13,7 @@
 
 import http from 'node:http';
 import { sanitizeKeyboardDiagnosticResult, keyboardDiagnosticFailure } from './keyboard-diagnostics-result.js';
+import {sanitizeForegroundOwnerResult,foregroundOwnerFailure} from './foreground-owner-result.js';
 import crypto from 'node:crypto';
 import { sendJSON, readJSON } from './device-lane.js';
 import { CLOSE_UNPAIRED } from './hub.js';
@@ -226,6 +227,9 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, n
     }
     const invalid = validateActions(actions, cfg.maxBatch, p.target_app);
     if (invalid) return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_actions', message: invalid } };
+    if(actions.some(a=>a.type==='get_foreground_owner')&&(actions.length!==1||p.target_app!==undefined
+      ||p.screenshot_after!==false||(p.authorization_wait_ms!==undefined&&p.authorization_wait_ms!==0)))
+      return {device_id:d.device_id,status_code:400,body:{error:'invalid_actions',message:'get_foreground_owner requires one action, no target_app, screenshot_after:false and no authorization wait'}};
 
     actions = actions.map(action => WINDOW_ACTIONS.has(action.type) ? normalizeWindowAction(action) : action);
     let policy;
@@ -308,6 +312,8 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, n
       // preceding mutation as not sent or clear its resource restrictions.
       r.result = keyboardDiagnosticFailure(r.result);
     }
+    try {r.result=sanitizeForegroundOwnerResult(r.result,actions.length===1&&actions[0].type==='get_foreground_owner');}
+    catch {r.result=foregroundOwnerFailure(r.result);}
     const status = typeof r.result.status === 'string' ? r.result.status : 'error';
     diagnostic(log, 'execute_result', { ...context, ...timing, ...resultDiagnostic(r.result) });
     return { device_id: d.device_id, status_code: mapResultStatus(status), body: { ...r.result, call_id: callId, session_id: s.id, gateway_timing_ms: gatewayTiming() } };

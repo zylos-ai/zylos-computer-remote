@@ -27,10 +27,13 @@ function finite(v, name) {
   if (!Number.isFinite(v) || Math.abs(v) > 1e7) throw bad(name + ' must be finite and bounded');
   return v;
 }
-export const WINDOW_ACTIONS = new Set(['get_app', 'get_window', 'observe_window', 'act_window', 'launch_app']);
+export const WINDOW_ACTIONS = new Set(['get_foreground_owner', 'get_app', 'get_window', 'observe_window', 'act_window', 'launch_app']);
 export function normalizeWindowAction(a) {
   if (!object(a)) throw bad('Window operation must be an object');
   switch (a.type) {
+    case 'get_foreground_owner':
+      fields(a, ['type']);
+      return {type:a.type};
     case 'get_app':
     case 'launch_app':
       fields(a, a.type === 'launch_app' ? ['type', 'bundle_id', 'activate'] : ['type', 'bundle_id']);
@@ -105,6 +108,7 @@ export function requiredWindowCapabilities(actions) {
   for (const action of actions) {
     if (!WINDOW_ACTIONS.has(action?.type)) continue;
     const a = normalizeWindowAction(action);
+    if (a.type === 'get_foreground_owner') { required.add('foreground_owner_snapshot_v1'); continue; }
     if (a.type === 'act_window') required.add(WINDOW_ACTION_CONTRACT);
     if (a.type === 'get_app' || a.type === 'get_window') required.add('app_window_handles_v1');
     else if (a.type === 'observe_window') {
