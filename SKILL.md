@@ -1,6 +1,6 @@
 ---
 name: computer-remote
-version: 0.1.5
+version: 0.1.6
 description: >-
   Drive the owner's Mac directly: take screenshots, click, double-click, drag,
   scroll, type text, press shortcuts, switch apps and list running apps through
@@ -102,11 +102,21 @@ The gateway never retries an uncertain action or chooses foreground on your beha
 Preferred calls require the connected client's `background_preferred_policy_v1`
 capability; an older client is refused before dispatch, including after reconnect.
 
-Use `interaction_policy:"background_only"` when the task forbids activation. That
-opt-out retains strict native finite-pointer refusal and the
-`strict_background_pointer_v1` capability gate. `foreground_allowed` and the
-legacy `--allow-foreground` CLI flag remain explicit compatibility policies;
-normal preferred tasks do not need the flag to choose foreground.
+Interaction policy: use only
+`interaction_policy:"background_preferred"` for ordinary UI work. Do not select
+`background_only`, inject `require_no_activation`, or choose a separate
+`foreground_allowed` policy. Prefer background AX/element operations; after a
+read-only miss or confirmed zero delivery, separately observe and plan foreground
+preparation or completion when needed. Foreground `delivery_mode` remains an
+explicit action choice within background-preferred policy, not a policy change.
+
+The CLI, gateway and client accept only `background_preferred`. Removed
+`background_only` and `foreground_allowed` values are rejected before input;
+they are never silently changed into a policy that permits activation. If a future task explicitly forbids activation, honor that task
+constraint and defer an incompatible step; do not silently turn it into a strict
+mode test. Existing grants, Pause/Stop, target checks, conflict handling and
+uncertain-delivery/cleanup barriers remain authoritative. The legacy
+`--allow-foreground` flag is not needed for preferred tasks.
 
 The preferred escalation ladder is:
 
@@ -193,13 +203,39 @@ successful effects or completed native cleanup.
 
 ## Operation history: reference before repeating a workflow
 
-When a similar task recurs and the current context does not already establish a
-working method, consult the authenticated history before planning input:
+Query the exact app's recorded operations, then inspect the returned records and
+receipts. The agent selects useful methods and judges the evidence; using history
+as a reference does not require an automatic success-verification chain.
 
 ```bash
-node "$C" history --device DEVICE_ID --app com.tencent.xinWeChat --action type --status ok --limit 20
+C=~/zylos/.claude/skills/computer-remote/scripts/computer.js
+# Browse the app's available records, including unreviewed and failed ones.
+node "$C" history --device DEVICE_ID --app com.google.Chrome --limit 20
+# Query recorded kinds for semantic text entry and control activation.
+node "$C" history --device DEVICE_ID --app com.google.Chrome --action ax_set_value --limit 10
+node "$C" history --device DEVICE_ID --app com.google.Chrome --action ax_action --limit 10
+# Retrieve the exact record by its returned call ID or history ID.
 node "$C" history --device DEVICE_ID --call CALL_OR_HISTORY_ID
 ```
+
+`devices` supplies the paired device ID. `--app` is the exact bundle ID, and
+`--action` is a recorded kind, not a task description:
+
+| Intended operation | Candidate recorded kinds |
+|---|---|
+| Fill an editable control | `ax_set_value`, `type`, explicitly requested `paste` |
+| Activate a control | `ax_action`, `click`; `open` for explicit Open intent |
+| Shortcut or key | `press` |
+
+`type` does not include `ax_set_value`; `click` does not include `ax_action`.
+Inspect relevant kinds before concluding that no history exists. `ax_action`
+contains multiple semantic intents; inspect its receipt mechanism to distinguish
+AXPress, AXOpen and other actions. These are distinct methods, not a retry list.
+
+The existing optional filters `--status` and `--effect verified` can narrow a
+query. An unreviewed record may still be useful reference material; no filter
+turns a receipt into proof of current effect or permission to repeat input.
+After choosing a method, bind and observe the current target normally.
 
 History records the action-kind sequence, explicit interaction policy and text
 delivery mode, safe receipt routes/mechanisms, status, delivery/cleanup flags and
@@ -214,7 +250,7 @@ paths/URLs, coordinates, handles or observation tokens. App bundle IDs are exact
 application identities, not free-form labels.
 
 Use the history to select a method to investigate, then bind and observe the
-current exact target afresh. Every record is `effect_verified:false`,
+current exact target afresh. New records default to `effect_verified:false`,
 `automatic_replay_allowed:false`, `requires_fresh_observation:true`. An `ok`
 receipt is not proof of an actual UI effect, current authorization, current
 foreground ownership, a cleared Stop, completed late cleanup or a reusable input
@@ -235,6 +271,64 @@ the existing file; calls may still execute with `history.persisted:false`.
 History does not silently repair or overwrite an unsafe store. Existing execution
 phase timings exclude the subsequent history write; `history.persistence_ms` in
 the current successful response reports that added persistence cost.
+
+## Explicit effect feedback
+
+An `ok` receipt remains unverified until the agent separately observes the actual
+result. For a single successful bound mutation with complete cleanup, use a later
+successful `observe_window` on the same exact binding and current connection, inspect
+that returned evidence, then explicitly report what it showed:
+
+```bash
+node "$C" history-feedback '{"history_id":"MUTATION_HISTORY_UUID","evidence_history_id":"OBSERVATION_HISTORY_UUID","verdict":"verified","method":"visual"}' --device DEVICE_ID
+node "$C" history --device DEVICE_ID --app example.fixture --action click --effect verified
+```
+
+The two UUIDs come from each call's `history.history_id`, not its handle,
+observation token, task text or screenshots. `method` is `visual`, `accessibility`
+or `visual_and_accessibility`; report only the evidence actually inspected.
+Use `not_observed` or `unknown` when the intended effect was absent or uncertain;
+those verdicts need no observation reference. Do not submit scene content.
+
+The gateway validates evidence provenance and chronology: one bound mutation,
+known successful delivery and cleanup, same exact opaque binding and live control
+scope, observation started after completion, observation no older than 30 seconds,
+mutation no older than five minutes, and no intervening mutation. Explicit stale
+or off-Space observations are ineligible. Visual evidence requires explicit
+current-Space metadata; accessibility evidence requires a complete, nonempty
+snapshot of the same target without AX errors. This cannot prove pixels were repainted
+or that the agent interpreted them correctly. A positive record therefore says
+`source:local_agent_attestation`, `semantic_verification:agent_attested` and
+`provenance_validated:true`; it is not independent server semantic verification.
+A successful receipt alone, a failed cleanup or uncertain delivery can never be
+promoted. Feedback does not clear any resource barrier, grant, Pause or Stop.
+
+Feedback writes require current pairing, a live known unpaused client and the
+same connection/control scope as the operation. The client must be idle with no
+pending request on any lane, including upload begin/chunk/commit. An uncertain
+mutation timeout, incomplete cleanup, unresolved native outcome or malformed upload
+acknowledgement blocks all feedback writes on that connection, including negative
+verdicts. An idle status or late reply does not clear this feedback-only marker.
+Reconnection changes provenance scope; it never clears native resource hazards or
+authorizes replay, and old records cannot acquire new feedback under the new scope.
+A new bound-window stale observation/handle rejection can carry explicit
+source-derived `mutation_dispatch` proof that its delivery callback was never
+entered, with zero events and cleanup marked not required. That exact proof does
+not create a new feedback uncertainty block. It does not clear any existing block,
+rewrite older unknown receipts, grant input readiness or permit replay. Observe
+and plan a new action under the current recovery contract.
+Read-only history queries remain available. Feedback performs no device action,
+create no input authority and store no text, paths, coordinates, raw handles,
+observation tokens, screenshots or AX content. Historical entries remain useful
+across restarts, but cannot receive new positive feedback under a different
+connection. Old records lacking provenance remain unreviewed. `--effect` accepts
+`verified`, `not_observed`, `unknown` or `unreviewed`.
+
+`method_summary` groups only the returned bounded history records by application,
+action descriptors, policy and receipt methods, with separate agent-attested,
+negative, unknown, unreviewed and non-ok counts. It is a descriptive reference,
+not an automatically recommended or replayable workflow. Bind and observe the
+current target afresh before any new action; feedback never authorizes replay.
 
 ## Permission probes and timing
 
@@ -350,7 +444,7 @@ may be executed through AX; observing pixels does not force synthetic input.
 For an explicitly selected foreground shortcut, use a fresh bound `act_window`
 `press` with `delivery_mode:"foreground"`. This keeps the observed exact-window
 identity through native checks before each key-down, including modifier keys.
-It uses foreground conflict monitoring, refuses `background_only`, and never
+It uses foreground conflict monitoring and never
 falls back from another attempted key route. A successful release receipt is
 not proof that the app acted; observe the result separately.
 
@@ -362,8 +456,8 @@ observe it afresh, and plan a separate bound `press` for `cmd+shift+g` with
 observe and plan the next NEW chooser stage. Preserve the user's newer foreground
 choice and restore the previous app only after fresh admission. The chooser never
 posts global navigation keys beneath a background action, and an anonymous child
-dialog is not sufficient authority to type a path. `background_only` tasks retain
-the refusal. This is not an automatic retry or activation sequence.
+dialog is not sufficient authority to type a path. A task constraint that
+forbids activation still requires deferring incompatible foreground work. This is not an automatic retry or activation sequence.
 
 An already exact GoTo path can return
 `file_chooser_foreground_confirmation_required` with zero input. Prepare the
@@ -429,6 +523,15 @@ before using them. After a known zero-delivery unsupported refusal you may plan 
 
 ## File transfer
 
+If a live client additionally advertises `file_root_request_v1`, the agent may
+ask the owner to choose a read-only directory locally:
+`files request-root --request-id UUID --reason "…"`, then separately
+`files request-status UUID` or `files request-cancel UUID` (optional `--device`).
+Use one explicit UUID per intended request; after a lost acknowledgement query
+that ID instead of generating another popup. The request returns immediately and
+never polls or grants access itself. Respect denial, cooldown, Pause and Stop;
+never automate the local prompt. See the [request lifecycle](references/file-transfer.md#requesting-a-directory-from-the-owner).
+
 When the owner asks for a file downloaded on the client host, check the current
 `file_transfer_v1` capability and read [file-transfer](references/file-transfer.md).
 The owner grants directories once in local client settings; the agent then uses
@@ -458,3 +561,21 @@ requires the owner's specific instruction. Do not unpair without authorization.
 Keep the existing component lifecycle and routes in the frontmatter. Only the
 device lane is public; the agent lane is loopback-only and authenticated. Do not
 print the agent token or change service exposure to make a request succeed.
+
+## Unreleased development: explicit observed foreground paste
+
+A new paired client may advertise `foreground_window_paste_v1`. For an explicitly
+requested clipboard insertion into an already foreground exact bound window,
+observe afresh and select `act_window.action:{type:"paste",text:"…",delivery_mode:"foreground"}`.
+This is a separate capability and route. It never activates an app or falls back
+from an attempted background paste. Omitted/`auto`
+delivery mode retains background paste semantics.
+
+The native transaction snapshots supported materialized clipboard formats, checks
+ownership before each key-down and restores only its owned generation. Preserve
+external clipboard changes. Inspect the clipboard and key-release cleanup fields;
+partial/unknown delivery or failed cleanup remains terminal and cannot be replayed.
+A matched Cmd+V receipt and clipboard restoration do not prove the app consumed
+the text. Observe and verify complete contents independently before marking effect
+feedback. Existing failed/uncertain WeChat resources remain blocked until concrete
+recovery; adding this route does not clear their history.

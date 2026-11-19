@@ -87,3 +87,65 @@ A timeout or connection loss after a WebSocket send attempt returns
 claim zero native events or a paused client. Only a refusal before sending the
 request can report `not_sent`; `dispatch_state` records that distinction.
 Both CLI surfaces preserve this evidence without retrying the input.
+
+## Read-only foreground owner evidence
+
+When `foreground_owner_snapshot_v1` is advertised, send exactly one action:
+
+```json
+{"actions":[{"type":"get_foreground_owner"}],"screenshot_after":false}
+```
+
+The action accepts no selectors or other fields. `target_app`, screenshots, mixed
+batches and nonzero authorization waits are refused before dispatch. It reads the
+current app identity first, checks existing policy without prompting, then samples
+only that original process's AX focused window and native keyholder process. A
+changed owner is never adopted within the request. The read does not activate,
+launch, type, capture content, install grants or start an input/restoration worker.
+
+`foreground_owner.status:"sampled_agreement"` reports bounded, non-atomic agreement
+between bundle/PID/process birth, an AX focused-window CG ID, exact CG owner/layer
+and the native keyholder PID. `ax_focused_window_id` is an AX-window fact; the
+native keyholder identifies a process. This is not independent proof of an exact
+native key window, keyboard receiver, editability or absence of intervening human
+input. The result explicitly sets `input_authority`, `exact_key_window_verified`,
+`keyboard_receiver_verified` and `continuity_verified` to false. No reusable
+reference or input/restoration token is issued.
+
+Other statuses are `changed`, `unavailable`, `budget_expired`, `grant_required`
+and `protected`, with a fixed reason and `owner:null`. Collection uses a shared
+1000 ms admission/validity budget across both native calls. A synchronous OS call
+already running cannot be forcibly interrupted; expired/cancelled or late
+samples cannot be published as agreement. A read timeout does not restart the
+helper or revoke unrelated restoration tails. Stop/EOF and mutation cancellation
+retain their existing cancellation behavior. Capability negotiation and source
+tests establish transport support, not live app acceptance or input readiness.
+
+## Strict AX diagnostic observations
+
+With `strict_ax_observation_v1`, `get_window` and `observe_window` accept
+`ax_read_only:true`. The matched helper skips provider opt-in writes and web-tree
+materialization preparation. Ordinary observations retain their existing behavior.
+
+```json
+{"type":"get_window","bundle_id":"example.app","pid":123,"window_id":456,"ax_read_only":true}
+```
+
+Observe the returned handle with `ax_read_only:true`; strict bindings also retain
+that mode when the later observation omits the flag. A strict handle never accepts
+`act_window`. Strict results carry `ax_read_only:true`, `diagnostic_only:true` and
+`input_authority:false`; observations have `observation_id:null` and
+`visual_actionable:false` even when an image is available. They do not acquire
+effect-feedback provenance or clear earlier native delivery/cleanup restrictions.
+
+The gateway checks the capability again on the live connection before dispatch.
+Missing or inconsistent acknowledgments are refused before publishing an image.
+Mode tracking is bounded and held only for the current connection, session and
+control scope; no opaque handle is persisted in history or logs.
+
+The strict guarantee covers no AX provider opt-in writes, no activation and no
+input authority. Existing semantic-window, snapshot and capture timeout handling
+can still gracefully restart the helper and revoke restoration tails. A timeout
+therefore proves neither helper continuity nor native cleanup. Keep earlier
+resource barriers in place and verify the helper/control scope before comparing
+subsequent samples; this option does not change cancellation isolation.

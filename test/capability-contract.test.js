@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import { startService, cli, postJSON, SimDevice } from './helpers.js';
 import { Hub, DeviceConn } from '../src/lib/hub.js';
 const focus = { type: 'act_window', handle: 'w', observation_id: 'o', action: { type: 'focus_field', x: 3, y: 4 } };
-const capabilities = ['window_actions_v1', 'app_window_handles_v1', 'window_observation_v1', 'background_window_focus_field'];
+const capabilities = ['window_actions_v1', 'app_window_handles_v1', 'window_observation_v1', 'background_window_focus_field', 'background_preferred_policy_v1'];
 
 test('local gateway refuses entire mixed batch on legacy client, negotiates fresh connection, preserves focus_field', async () => {
   const svc = await startService();
@@ -11,7 +11,7 @@ test('local gateway refuses entire mixed batch on legacy client, negotiates fres
   try {
     await dev.pair((await cli(svc, ['pair-code'])).json.code);
     await dev.connect();
-    const request = actions => postJSON(`${svc.agentURL}/v1/execute`, { action: 'computer.batch', params: { actions, interaction_policy: 'foreground_allowed' } }, { 'X-Computer-Remote-Token': svc.token() });
+    const request = actions => postJSON(`${svc.agentURL}/v1/execute`, { action: 'computer.batch', params: { actions, interaction_policy: 'background_preferred' } }, { 'X-Computer-Remote-Token': svc.token() });
     const refused = await request([{ type: 'click', x: 1, y: 2 }, focus]);
     assert.equal(refused.json.status_code, 426);
     assert.equal(refused.json.body.executed, 0);
@@ -19,8 +19,8 @@ test('local gateway refuses entire mixed batch on legacy client, negotiates fres
     assert.equal(dev.requests.length, 0, 'no prefix of rejected batch reaches client');
     assert.equal((await cli(svc, ['capabilities'])).json.gateway_capabilities[0], 'device_capability_enforcement_v1');
     dev.close(); await dev.closed;
-    await dev.connect({ capabilities: ['app_window_handles_v1'] });
-    assert.equal((await request([{ type: 'get_app', bundle_id: 'example.app' }])).json.status_code, 200, 'read-only handles need no new mutation contract');
+    await dev.connect({ capabilities: ['app_window_handles_v1', 'background_preferred_policy_v1'] });
+    assert.equal((await request([{ type: 'get_app', bundle_id: 'example.app' }])).json.status_code, 200, 'read-only handles need no window mutation contract beyond preferred policy');
     dev.close(); await dev.closed;
     await dev.connect({ capabilities });
     assert.deepEqual((await cli(svc, ['devices'])).json.devices[0].capabilities, capabilities);

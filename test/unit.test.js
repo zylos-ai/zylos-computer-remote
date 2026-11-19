@@ -220,3 +220,16 @@ test('authorization status is reduced to privacy-safe metadata', () => {
   assert.deepEqual(safeAuthorization({ revision: -1, credential: 'secret-value', grants_revision: 1.5 }), {});
   assert.deepEqual(safeAuthorization(null), {});
 });
+
+
+test('explicit AX inspection reaches bounded native depth/node budgets while default stays small', () => {
+  const target = { type:'ax_snapshot',bundle_id:'owned.test',pid:42,window_id:'axw:42:0' };
+  const deep = normalizeAction({ ...target,max_depth:25,max_nodes:1024,timeout_ms:2500 });
+  assert.equal(deep.max_depth,25); assert.equal(deep.max_nodes,1024); assert.equal(deep.timeout_ms,2500);
+  const capped = normalizeAction({ ...target,max_depth:999,max_nodes:99999,timeout_ms:99999 });
+  assert.equal(capped.max_depth,32); assert.equal(capped.max_nodes,1024); assert.equal(capped.timeout_ms,8000);
+  const small = normalizeAction(target); assert.equal(small.max_depth,5); assert.equal(small.max_nodes,128);
+  assert.equal(normalizeAction({ ...target,max_depth:-1,max_nodes:-1 }).max_depth,0);
+  assert.equal(normalizeAction({ ...target,max_depth:-1,max_nodes:-1 }).max_nodes,1);
+  assert.throws(() => normalizeAction({ ...target,window_id:209819 }),/AX window id/);
+});

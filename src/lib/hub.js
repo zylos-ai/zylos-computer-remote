@@ -1,3 +1,4 @@
+import { requiredSemanticActionCapabilities } from './semantic-action-contract.js';
 // Device session table + dispatch. Mirrors cws-connect
 // internal/transport/device/hub.go: one live socket per device (a newer one
 // replaces the older, close 4000), one agent session per device (idle-ended
@@ -8,6 +9,39 @@ import crypto from 'node:crypto';
 import { requiredWindowCapabilities } from './window-actions.js';
 import { diagnostic, safeId, requiredPolicyCapabilities } from './diagnostics.js';
 import { UPDATER_DIAGNOSTICS_CAPABILITY } from './updater-diagnostics.js';
+import { markFeedbackUncertain, feedbackNativeOutcomesSafe } from './effect-feedback.js';
+
+const FEEDBACK_READS = new Set(['get_app','get_window','observe_window','screenshot','list_apps','list_windows','ax_inspect','ax_snapshot','wait']);
+function safeMutationFeedbackResult(result) {
+  const receipts = result?.execution ? [result] : result?.action_results;
+  const noDispatch = Array.isArray(receipts) && receipts.length > 0
+    && ['stale_observation','stale_handle'].includes(result?.error?.code)
+    && receipts.every(r => r.type === 'act_window' && r.failed === true
+      && r.execution?.cleanup?.requirement === 'not_required'
+      && r.execution.cleanup.reason === 'bound_window_rejected_before_native_mutation_dispatch'
+      && r.execution.cleanup.attempted === false && r.execution.cleanup.completed === true
+      && r.execution.delivery_state === 'not_sent' && r.execution.events_posted === 0
+      && r.execution.events_posted_known === true && r.execution.mutation_dispatch?.attempted === false
+      && r.execution.mutation_dispatch?.proof === 'bound_window_delivery_callback_not_entered');
+  return Array.isArray(receipts) && receipts.length > 0 && receipts.every(r => {
+    const e = r?.execution;
+    const c = e?.cleanup;
+    const activationWithoutCleanup = c?.requirement === 'not_required'
+      && c.reason === 'synchronous_running_app_activation_has_no_release_or_restore_scope'
+      && c.attempted === false && r.type === 'focus_app' && r.mechanism === 'NSRunningApplicationActivate'
+      && e.delivery_state === 'sent';
+    const boundRejectedBeforeDispatch = ['stale_observation','stale_handle'].includes(result?.error?.code)
+      && c?.requirement === 'not_required'
+      && c.reason === 'bound_window_rejected_before_native_mutation_dispatch' && c.attempted === false
+      && r.type === 'act_window' && r.failed === true && e.delivery_state === 'not_sent'
+      && e.events_posted === 0 && e.events_posted_known === true
+      && e.mutation_dispatch?.attempted === false && e.mutation_dispatch?.proof === 'bound_window_delivery_callback_not_entered';
+    const typedCleanup = c?.requirement === undefined || activationWithoutCleanup || boundRejectedBeforeDispatch;
+    return c?.completed === true && typedCleanup && ['sent','not_sent'].includes(e.delivery_state)
+      && (e.delivery_state === 'not_sent' || result.status === 'ok')
+      && e.mutation_blocked !== true && e.background_tail?.pending !== true;
+  }) && (result?.task_continuation?.current_resource_mutation_allowed !== false || noDispatch);
+}
 
 export const CLOSE_REPLACED = 4000;
 export const CLOSE_UNPAIRED = 4001;
@@ -126,21 +160,28 @@ export class Hub {
     const conn = this.live(deviceId);
     if (!conn) return Promise.resolve({ error: 'device_offline', dispatch_state: 'not_sent' });
     if (messageType === 'diagnostics.request' && !conn.capabilities.includes(UPDATER_DIAGNOSTICS_CAPABILITY)) return Promise.resolve({ error: 'capability_unavailable', dispatch_state: 'not_sent' });
-    if (messageType === 'file.request' && (!conn.capabilities.includes('file_transfer_v1') || (req.op?.startsWith('upload_') && !conn.capabilities.includes('file_transfer_write_v1')))) return Promise.resolve({ error: 'capability_unavailable', dispatch_state: 'not_sent' });
+    if (messageType === 'file.request' && (!conn.capabilities.includes('file_transfer_v1') || (req.op?.startsWith('upload_') && !conn.capabilities.includes('file_transfer_write_v1'))
+      || ['request_root', 'request_status', 'request_cancel'].includes(req.op) && !conn.capabilities.includes('file_root_request_v1'))) return Promise.resolve({ error: 'capability_unavailable', dispatch_state: 'not_sent' });
     if (messageType === 'action.request') {
-      const required = new Set([...requiredWindowCapabilities(req.actions || []), ...requiredPolicyCapabilities(req.interaction_policy), ...(req.required_capabilities || []), ...(req.authorization_wait_ms !== undefined ? ['authorization_probe_v1'] : []), ...((req.actions || []).some(a => a.type === 'type' && a.delivery_mode === 'foreground' && a.window_id !== undefined) ? ['foreground_window_text_v1'] : [])]);
+      const required = new Set([...requiredWindowCapabilities(req.actions || []), ...requiredSemanticActionCapabilities(req.actions || []), ...requiredPolicyCapabilities(req.interaction_policy), ...(req.required_capabilities || []), ...(req.authorization_wait_ms !== undefined ? ['authorization_probe_v1'] : []), ...((req.actions || []).some(a => a.type === 'type' && a.delivery_mode === 'foreground' && a.window_id !== undefined) ? ['foreground_window_text_v1'] : [])]);
       const missing = [...required].filter(capability => !conn.capabilities.includes(capability));
       if (missing.length) return Promise.resolve({ error: 'capability_unavailable', missing_capabilities: missing, dispatch_state: 'not_sent' });
     }
+    const mutation = messageType === 'action.request' && (req.actions || []).some(a => !FEEDBACK_READS.has(a?.type))
+      || messageType === 'file.request' && req.op?.startsWith('upload_');
     return new Promise((resolve) => {
       let dispatchState = 'not_sent';
       const timer = setTimeout(() => {
         conn.pending.delete(req.call_id);
+        if (mutation && dispatchState !== 'not_sent') markFeedbackUncertain(conn);
         resolve({ error: 'device_timeout', dispatch_state: dispatchState });
       }, this.cfg.callTimeoutMs);
       const receive = (v) => {
         clearTimeout(timer);
         conn.pending.delete(req.call_id);
+        if (!v.lost && !feedbackNativeOutcomesSafe(v.result)) markFeedbackUncertain(conn);
+        if (mutation && (v.lost ? dispatchState !== 'not_sent'
+          : messageType === 'file.request' ? v.result?.status !== 'ok' : !safeMutationFeedbackResult(v.result))) markFeedbackUncertain(conn);
         resolve(v.lost ? { error: 'device_offline', message: 'connection lost during call', dispatch_state: dispatchState } : { result: v.result });
       };
       receive.responseType = messageType === 'file.request' ? 'file.result' : messageType === 'diagnostics.request' ? 'diagnostics.result' : 'action.result';

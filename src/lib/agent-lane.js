@@ -1,3 +1,4 @@
+import { AX_PAGE_ACTIONS, isAxPageAction, validateAxPageRequest, requiredSemanticActionCapabilities } from './semantic-action-contract.js';
 // Agent lane: loopback-only API used by scripts/computer.js. It is never
 // routed through Caddy, and it refuses (a) any non-loopback peer, (b) any
 // request carrying proxy headers (X-Forwarded-*, Forwarded, X-Real-IP,
@@ -12,15 +13,19 @@
 //   POST /v1/unpair    {device}         forget a device and close its socket (4001)
 
 import http from 'node:http';
+import { StrictAxObservationScope, strictAxObservationFailure } from './strict-ax-observation.js';
+import { sanitizeKeyboardDiagnosticResult, keyboardDiagnosticFailure } from './keyboard-diagnostics-result.js';
+import {sanitizeForegroundOwnerResult,foregroundOwnerFailure} from './foreground-owner-result.js';
 import crypto from 'node:crypto';
 import { sendJSON, readJSON } from './device-lane.js';
 import { CLOSE_UNPAIRED } from './hub.js';
-import { WINDOW_ACTIONS, normalizeWindowAction, requiredWindowCapabilities, DEVICE_CAPABILITY_ENFORCEMENT } from './window-actions.js';
+import { WINDOW_ACTIONS, normalizeWindowAction, requiredWindowCapabilities, DEVICE_CAPABILITY_ENFORCEMENT, rejectUnboundScrollPosition } from './window-actions.js';
 import { resumePrincipal } from './resume-intent.js';
 import { createFileRequests } from './file-transfer.js';
 import { createUpdaterDiagnostics, validateDiagnosticsQuery } from './updater-diagnostics.js';
-import { historyRecord, validateHistoryQuery } from './history.js';
-import { diagnostic, safeId, safeVersion, actionKinds, resultDiagnostic, interactionPolicy, foregroundActions, needsStrictBackgroundPointer, STRICT_BACKGROUND_POINTER, requiredPolicyCapabilities, BACKGROUND_PREFERRED_POLICY } from './diagnostics.js';
+import { historyRecord, validateHistoryQuery, validateEffectFeedback, summarizeHistory } from './history.js';
+import { createFeedbackProvenance, feedbackReady } from './effect-feedback.js';
+import { diagnostic, safeId, safeVersion, actionKinds, resultDiagnostic, interactionPolicy, requiredPolicyCapabilities, BACKGROUND_PREFERRED_POLICY } from './diagnostics.js';
 
 const MAX_BODY = 1 << 20;
 const PROXY_HEADERS = ['forwarded', 'x-real-ip', 'cf-connecting-ip', 'true-client-ip', 'via'];
@@ -64,7 +69,11 @@ export function validateActions(actions, maxBatch, targetApp = null) {
   if (actions.length > maxBatch) return `at most ${maxBatch} actions per call`;
   for (const [i, a] of actions.entries()) {
     if (!a || typeof a !== 'object' || Array.isArray(a)) return `actions[${i}] must be an object`;
+    try { rejectUnboundScrollPosition(a); } catch (error) { return `actions[${i}]: ${error.message}`; }
+    if (Object.hasOwn(a, 'ax_read_only') && !['get_window', 'observe_window'].includes(a.type)) return `actions[${i}].ax_read_only is only supported by get_window and observe_window`;
     if (!ACTION_TYPES.has(a.type)) return `actions[${i}].type ${JSON.stringify(a.type)} is not supported`;
+    if (Object.hasOwn(a, 'scroll_unit')) return `actions[${i}] scroll_unit is supported only on a bound act_window scroll action`;
+    if (a.type !== 'act_window' && Object.hasOwn(a.action || {}, 'scroll_unit')) return `actions[${i}] scroll_unit is supported only on a bound act_window scroll action`;
     if (WINDOW_ACTIONS.has(a.type)) {
       try { normalizeWindowAction(a); } catch (error) { return `actions[${i}]: ${error.message}`; }
       continue;
@@ -98,6 +107,12 @@ export function validateActions(actions, maxBatch, targetApp = null) {
       if (a.type === 'background_drag' && !(Array.isArray(a.path) && a.path.length === 2 && a.path.every((point) => Number.isFinite(point?.x) && Number.isFinite(point?.y)))) return `actions[${i}].path must contain exactly two finite points`;
     }
     if (a.type === 'ax_action' && !(typeof a.ref === 'string' && a.ref)) return `actions[${i}].ref is required`;
+    if (a.type === 'ax_action' && isAxPageAction(a.action)) {
+      try { validateAxPageRequest(a); } catch (error) { return `actions[${i}]: ${error.message}`; }
+    }
+    if (a.type === 'ax_action' && a.action !== undefined
+      && !['press','focus','show_menu','confirm','cancel','increment','decrement',...AX_PAGE_ACTIONS].includes(a.action)) return `actions[${i}] ax_action has unsupported action`;
+
     if (a.type === 'ax_set_value' && typeof a.value !== 'string') return `actions[${i}].value must be a string`;
     if (a.type === 'ax_type' && typeof a.text !== 'string') return `actions[${i}].text must be a string`;
     if (a.type === 'type') {
@@ -109,8 +124,8 @@ export function validateActions(actions, maxBatch, targetApp = null) {
       if (a.pid !== undefined && !(Number.isInteger(a.pid) && a.pid > 0)) return `actions[${i}].pid must be a positive integer`;
       if (a.window_id !== undefined && !(Number.isInteger(a.window_id) && a.window_id > 0)) return `actions[${i}].window_id must be a positive CGWindowID`;
     }
-    if (a.type === 'ax_snapshot' && a.max_depth !== undefined && !(Number.isInteger(a.max_depth) && a.max_depth >= 0 && a.max_depth <= 8)) return `actions[${i}].max_depth must be 0..8`;
-    if (a.type === 'ax_snapshot' && a.max_nodes !== undefined && !(Number.isInteger(a.max_nodes) && a.max_nodes >= 1 && a.max_nodes <= 256)) return `actions[${i}].max_nodes must be 1..256`;
+    if (a.type === 'ax_snapshot' && a.max_depth !== undefined && !(Number.isInteger(a.max_depth) && a.max_depth >= 0 && a.max_depth <= 32)) return `actions[${i}].max_depth must be 0..32`;
+    if (a.type === 'ax_snapshot' && a.max_nodes !== undefined && !(Number.isInteger(a.max_nodes) && a.max_nodes >= 1 && a.max_nodes <= 1024)) return `actions[${i}].max_nodes must be 1..1024`;
     if (a.type === 'ax_snapshot' && a.bundle_id !== undefined && !(typeof a.bundle_id === 'string' && a.bundle_id)) return `actions[${i}].bundle_id must be a non-empty string`;
     if (a.type === 'ax_snapshot' && a.pid !== undefined && !(Number.isInteger(a.pid) && a.pid > 0)) return `actions[${i}].pid must be a positive integer`;
     if (a.type === 'ax_snapshot' && a.window_id !== undefined && !(typeof a.window_id === 'string' && a.window_id)) return `actions[${i}].window_id must be a non-empty AX window id`;
@@ -150,8 +165,7 @@ export function transportFailureEvidence(result) {
 
 function capabilityRefusal(deviceId, missing) {
   return { device_id: deviceId, status_code: 426, body: { status: 'error', executed: 0,
-    error: { code: 'capability_unavailable', message: 'The connected client does not support the required action contract; update the client before sending this action.', missing_capabilities: missing,
-      ...(missing.includes(STRICT_BACKGROUND_POINTER) ? { details: { refusal_reason: 'strict_background_pointer_capability_missing' } } : {}) },
+    error: { code: 'capability_unavailable', message: 'The connected client does not support the required action contract; update the client before sending this action.', missing_capabilities: missing },
     ...transportFailureEvidence({ dispatch_state: 'not_sent' }), retry_input: false } };
 }
 
@@ -187,6 +201,8 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, n
 
   const files = createFileRequests({ resolveDevice, hub, now });
   const updaterDiagnostics = createUpdaterDiagnostics({ resolveDevice, hub });
+  const feedbackProvenance = createFeedbackProvenance();
+  const strictAxScope = new StrictAxObservationScope();
 
   async function executeInner(body) {
     const d = resolveDevice(body.device);
@@ -223,43 +239,33 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, n
     }
     const invalid = validateActions(actions, cfg.maxBatch, p.target_app);
     if (invalid) return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_actions', message: invalid } };
+    if(actions.some(a=>a.type==='get_foreground_owner')&&(actions.length!==1||p.target_app!==undefined
+      ||p.screenshot_after!==false||(p.authorization_wait_ms!==undefined&&p.authorization_wait_ms!==0)))
+      return {device_id:d.device_id,status_code:400,body:{error:'invalid_actions',message:'get_foreground_owner requires one action, no target_app, screenshot_after:false and no authorization wait'}};
 
     actions = actions.map(action => WINDOW_ACTIONS.has(action.type) ? normalizeWindowAction(action) : action);
     let policy;
     try { policy = interactionPolicy(p.interaction_policy) || 'background_preferred'; }
     catch { return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_interaction_policy' } }; }
-    if (policy === 'background_only' && foregroundActions(actions)) {
-      const refusalCallId = crypto.randomUUID();
-      diagnostic(log, 'execute_refused', { device_id: safeId(d.device_id), call_id: refusalCallId, error_code: 'foreground_disallowed',
-        interaction_policy: policy, actions: actionKinds(actions), dispatch_state: 'not_sent' });
-      return { device_id: d.device_id, status_code: 409, body: { call_id: refusalCallId, status: 'error', executed: 0,
-        error: { code: 'foreground_disallowed', message: 'Background-only calls require exact-window operations; foreground actions were not dispatched.' },
-        delivery_state: 'not_sent', retry_input: false, automatic_replay_allowed: false,
-        recovery: { scope: 'read_only', disposition: 'use_background_window', foreground_activation_required: false,
-          automatic_replay_allowed: false, task_continuation_allowed: false } } };
-    }
     if (p.required_capabilities !== undefined && (!Array.isArray(p.required_capabilities)
       || p.required_capabilities.length > 64 || p.required_capabilities.some(c => typeof c !== 'string' || !/^[a-z][a-z0-9_]{0,127}$/.test(c)))) {
       return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_actions', message: 'required_capabilities must be bounded capability names' } };
     }
-    const required = [...new Set([...requiredWindowCapabilities(actions), ...requiredPolicyCapabilities(policy), ...(p.required_capabilities || []), ...(p.authorization_wait_ms !== undefined ? ['authorization_probe_v1'] : []), ...(actions.some(a => a.type === 'type' && a.delivery_mode === 'foreground' && a.window_id !== undefined) ? ['foreground_window_text_v1'] : []),
-      ...(needsStrictBackgroundPointer(actions, policy) ? [STRICT_BACKGROUND_POINTER] : [])])];
     const conn = hub.live(d.device_id);
+    try { actions = strictAxScope.prepare(conn, hub.sessions.get(d.device_id)?.id, actions); }
+    catch (error) { return {device_id:d.device_id,status_code:400,body:{status:'error',executed:0,
+      error:{code:error.code || 'bad_request',message:error.message},delivery_state:'not_sent',automatic_replay_allowed:false,
+      task_continuation:{current_resource_mutation_allowed:false,automatic_replay_allowed:false,foreground_escalation:'forbidden'}}}; }
+    const required = [...new Set([...requiredWindowCapabilities(actions), ...requiredSemanticActionCapabilities(actions), ...requiredPolicyCapabilities(policy), ...(p.required_capabilities || []), ...(p.authorization_wait_ms !== undefined ? ['authorization_probe_v1'] : []), ...(actions.some(a => a.type === 'type' && a.delivery_mode === 'foreground' && a.window_id !== undefined) ? ['foreground_window_text_v1'] : [])])];
     const missing = conn ? required.filter(capability => !conn.capabilities.includes(capability)) : [];
     if (missing.length) {
-      const refusal = capabilityRefusal(d.device_id, missing);
-      if (missing.includes(STRICT_BACKGROUND_POINTER)) {
-        const callId = crypto.randomUUID(); refusal.body.call_id = callId;
-        diagnostic(log, 'execute_refused', { device_id: safeId(d.device_id), call_id: callId,
-          error_code: 'capability_unavailable', refusal_reason: 'strict_background_pointer_capability_missing',
-          interaction_policy: policy, actions: actionKinds(actions), dispatch_state: 'not_sent' });
-      }
-      return refusal;
+      return capabilityRefusal(d.device_id, missing);
     }
     const t = now();
     const s = hub.session(d.device_id, actions.length, t);
     if (s.rateLimited) return { device_id: d.device_id, status_code: 429, body: { error: 'rate_limited' } };
 
+    const strictState = strictAxScope.state(conn, s.id);
     const callId = crypto.randomUUID();
     const req = {
       call_id: callId,
@@ -297,17 +303,37 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, n
         dispatch_state: ['not_sent', 'attempted', 'sent'].includes(r.dispatch_state) ? r.dispatch_state : null });
       return { device_id: d.device_id, status_code: code, body: { call_id: callId, session_id: s.id, error: r.error, ...(r.message ? { message: r.message } : {}), gateway_timing_ms: gatewayTiming(), ...transportFailureEvidence(r) } };
     }
+    try {
+      const strictResponse = r.result?.window_handle?.ax_read_only === true || r.result?.observation?.ax_read_only === true;
+      if ((actions.some(a => a.ax_read_only === true) || strictResponse)
+        && (hub.live(d.device_id) !== conn || hub.sessions.get(d.device_id)?.id !== s.id)) throw new Error('Strict observation scope changed');
+      r.result = strictAxScope.accept(conn, s.id, actions, r.result, strictState);
+    } catch { r.result = strictAxObservationFailure(r.result); }
+    try {
+      r.result = sanitizeKeyboardDiagnosticResult(r.result, actions.filter(a => a.type === 'observe_window').at(-1)?.keyboard_diagnostics === true);
+    } catch {
+      // A malformed read-only sample must not publish a visual token/raster or
+      // acquire provenance. Preserve existing receipt facts; never label a
+      // preceding mutation as not sent or clear its resource restrictions.
+      r.result = keyboardDiagnosticFailure(r.result);
+    }
+    try {r.result=sanitizeForegroundOwnerResult(r.result,actions.length===1&&actions[0].type==='get_foreground_owner');}
+    catch {r.result=foregroundOwnerFailure(r.result);}
     const status = typeof r.result.status === 'string' ? r.result.status : 'error';
     diagnostic(log, 'execute_result', { ...context, ...timing, ...resultDiagnostic(r.result) });
     return { device_id: d.device_id, status_code: mapResultStatus(status), body: { ...r.result, call_id: callId, session_id: s.id, gateway_timing_ms: gatewayTiming() } };
   }
 
   async function execute(body) {
+    const tracked = history && body.action === 'computer.batch';
+    const device = tracked ? resolveDevice(body.device).device_id : null, connection = tracked ? hub.live(device) : null;
+    const scope = feedbackProvenance.scope(connection), startedAt = now();
     const result = await executeInner(body);
     if (history && ['computer.batch', 'computer.list_apps'].includes(body.action)) {
       const actions = body.action === 'computer.list_apps' ? [{ type: 'list_apps' }] : body.params?.actions;
       const persistStarted = performance.now();
-      const reference = history.append(historyRecord({ deviceId: result.device_id, actions, result: result.body, app: body.params?.target_app, policy: body.params?.interaction_policy ?? 'background_preferred', now: now() }));
+      const reference = history.append(historyRecord({ deviceId: result.device_id, actions, result: result.body, app: body.params?.target_app, policy: body.params?.interaction_policy ?? 'background_preferred', verificationContext: hub.live(device) === connection && feedbackProvenance.scope(connection) === scope
+        ? feedbackProvenance.context(actions,result.body,scope,startedAt) : undefined, now: now() }));
       result.body = { ...result.body, history: reference ? { history_id: reference, persisted: true, persistence_ms: Math.max(0,performance.now()-persistStarted), reference_only: true, automatic_replay_allowed: false }
         : { persisted: false, reference_only: true, error: history.error || 'history_unavailable', automatic_replay_allowed: false } };
     }
@@ -344,7 +370,16 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, n
         const device = resolveDevice(query.device).device_id;
         if (!history) return sendJSON(res, 503, { error: 'history_unavailable' });
         const calls = history.query({ ...query, device });
-        return sendJSON(res, 200, { device_id: device, calls, reference_only: true, automatic_replay_allowed: false, requires_fresh_observation: true, effect_verification: 'receipts_do_not_verify_UI_effect' });
+        return sendJSON(res, 200, { device_id: device, calls, method_summary:summarizeHistory(calls), reference_only: true, automatic_replay_allowed: false, requires_fresh_observation: true, effect_verification: 'agent_attestation_with_validated_provenance_not_server_semantic_verification' });
+      }
+      if (req.method === 'POST' && p === '/v1/history/feedback') {
+        const body = validateEffectFeedback(await readJSON(req,4096));
+        const device = resolveDevice(body.device).device_id, connection = hub.live(device);
+        if (!connection) return sendJSON(res,503,{error:'device_offline'});
+        if (!feedbackReady(connection)) return sendJSON(res,409,{error:'client_not_ready'});
+        if (!history) return sendJSON(res,503,{error:'history_unavailable'});
+        const record = history.recordFeedback({...body,device},feedbackProvenance.scope(connection));
+        return sendJSON(res,200,{device_id:device,record,reference_only:true,automatic_replay_allowed:false,requires_fresh_observation:true});
       }
       if (req.method === 'GET' && p === '/v1/devices') return sendJSON(res, 200, { devices: store.list().map(deviceView) });
       if (req.method === 'POST' && p === '/v1/pair-code') {
