@@ -1,7 +1,7 @@
 # Window operation reference
 
-This reference describes the negotiated routing contract used by gateway 0.1.4
-and desktop 0.1.8, unchanged from the contracts introduced in 0.1.3/0.1.7. Check the actual connected client capabilities before dispatch; this document does not assert live effect
+This reference describes the negotiated routing contract used by gateway 0.1.6
+and desktop 0.1.10. Check the actual connected client capabilities before dispatch; this document does not assert live effect
 acceptance, and an older client may not implement these routes.
 
 ## Route policy and task continuity
@@ -12,13 +12,10 @@ preparation can make app controls/capture/receiver readiness available. Restore
 the original foreground when the user has not changed their choice, observe the
 target afresh in background and plan a NEW background action. Direct foreground
 completion is the next option if this preparation cannot make background usable.
-The gateway does not replay or escalate. Owner operation policy (Leslie,
-2026-11-19) selects only `background_preferred`; do not use `background_only`
-or `foreground_allowed` for this owner's ordinary UI work. Explicit foreground
+The gateway does not replay or escalate. Only `background_preferred` is accepted;
+removed `background_only` and `foreground_allowed` values are rejected before dispatch. Explicit foreground
 preparation/completion is available within the preferred policy after fresh
-observation and known prior delivery. The legacy strict API still exists and
-would refuse unqualified native finite-button delivery, but it is not the active
-agent strategy. Preferred policy requires `background_preferred_policy_v1`
+observation and known prior delivery. No legacy strict policy remains available. Preferred policy requires `background_preferred_policy_v1`
 before any batch dispatch. Grants, Pause/Stop, identity/conflict checks and
 uncertain-action barriers are unchanged.
 

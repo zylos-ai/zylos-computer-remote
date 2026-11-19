@@ -46,13 +46,13 @@ briefly focus the target, bind/observe readiness, restore the prior foreground
 when the user has not changed their choice, then freshly observe and plan a NEW
 background step. Direct foreground completion remains available if that fails.
 This preparation never auto-grants OS permissions or credentials and never replays
-uncertain/partial input. Explicit `background_only`
-retains strict no-activation admission. Preferred policy is capability-negotiated;
+uncertain/partial input. Only `background_preferred` is accepted; removed `background_only` and
+`foreground_allowed` values are rejected before dispatch. Preferred policy is capability-negotiated;
 old clients are refused before dispatch. The gateway never retries uncertain
 writes. See `SKILL.md` for target identity, foreground-resource yield, recovery,
 incident reporting and actual-effect verification rules.
 
-This gateway version **0.1.5** pairs with desktop **0.1.9** for the new
+This gateway version **0.1.6** pairs with desktop **0.1.10**; both also support the existing
 `updater_diagnostics_v1` capability. Existing action contracts introduced in
 0.1.3/0.1.7 retain their advertised capability requirements.
 `background_preferred_policy_v1` is required for preferred calls; protocol support
