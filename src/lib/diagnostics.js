@@ -6,8 +6,8 @@ const count = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
 const pick = (value, allowed) => allowed.includes(value) ? value : null;
 const MONITOR_REASONS = ['healthy', 'initialising', 'not_started', 'listen_access_unavailable', 'tap_create_failed', 'tap_disabled_timeout', 'tap_disabled_user_input', 'watcher_start_timeout', 'watch_request_failed', 'unknown'];
 const TAP_LOCATIONS = ['annotated_session', 'session', 'unknown'];
-const ACTIONS = ['get_app', 'get_window', 'observe_window', 'act_window', 'launch_app', 'screenshot', 'click', 'double_click', 'move', 'drag', 'scroll', 'keypress', 'type', 'paste', 'wait', 'focus_app', 'list_apps', 'list_windows', 'ax_click', 'ax_inspect', 'ax_snapshot', 'ax_action', 'ax_set_value', 'ax_type', 'background_click', 'background_double_click', 'background_move', 'background_drag', 'background_scroll', 'background_keypress', 'background_type'];
-const ERROR_CODES = ['user_takeover', 'user_takeover_after_delivery', 'background_monitor_unavailable', 'stale_handle', 'stale_observation', 'stale_target', 'cancelled', 'cancelled_after_delivery', 'paused', 'emergency_stop', 'permission_missing', 'app_blocked', 'app_not_granted', 'blocked_by_policy', 'denied_by_user', 'needs_app_grant', 'timeout', 'helper_timeout', 'device_timeout', 'device_offline', 'delivery_uncertain', 'background_focus_restore_failed', 'background_focus_unverified', 'background_action_not_supported', 'background_delivery_disabled', 'background_delivery_unavailable', 'bad_request', 'unsupported_action', 'rate_limited', 'busy', 'capture_failed', 'capture_geometry_mismatch', 'observation_timeout', 'ambiguous_target', 'identity_unavailable', 'inventory_failed', 'internal', 'foreground_disallowed', 'invalid_interaction_policy', 'capability_unavailable', 'not_sent', 'foreground_resource_busy', 'target_identity_required', 'foreground_target_changed', 'native_cleanup_pending', 'native_outcome_capacity', 'secure_field', 'denied', 'invalid_actions', 'invalid_authorization_wait', 'clipboard_conflict', 'clipboard_restore_failed', 'clipboard_unavailable', 'clipboard_format_unsupported', 'clipboard_too_large', 'foreground_receiver_unverified', 'file_chooser_delivery_uncertain', 'file_chooser_unverified', 'file_chooser_foreground_navigation_required', 'file_chooser_foreground_confirmation_required', 'root_not_granted', 'root_not_writable', 'file_access_unavailable', 'file_upload_uncertain', 'upload_commit_uncertain', 'destination_exists', 'hash_mismatch', 'file_access_cancelled', 'file_upload_expired', 'client_not_ready'];
+const ACTIONS = ['get_foreground_owner', 'get_app', 'get_window', 'observe_window', 'act_window', 'launch_app', 'screenshot', 'click', 'double_click', 'move', 'drag', 'scroll', 'keypress', 'type', 'paste', 'wait', 'focus_app', 'list_apps', 'list_windows', 'ax_click', 'ax_inspect', 'ax_snapshot', 'ax_action', 'ax_set_value', 'ax_type', 'background_click', 'background_double_click', 'background_move', 'background_drag', 'background_scroll', 'background_keypress', 'background_type'];
+const ERROR_CODES = ['screen_locked', 'user_input_conflict', 'invalid_foreground_owner', 'unsupported_capability', 'invalid_keyboard_diagnostics', 'user_takeover', 'user_takeover_after_delivery', 'background_monitor_unavailable', 'stale_handle', 'stale_observation', 'stale_target', 'cancelled', 'cancelled_after_delivery', 'paused', 'emergency_stop', 'permission_missing', 'app_blocked', 'app_not_granted', 'blocked_by_policy', 'denied_by_user', 'needs_app_grant', 'timeout', 'helper_timeout', 'device_timeout', 'device_offline', 'delivery_uncertain', 'background_focus_restore_failed', 'background_focus_unverified', 'background_action_not_supported', 'background_delivery_disabled', 'background_delivery_unavailable', 'bad_request', 'unsupported_action', 'rate_limited', 'busy', 'capture_failed', 'capture_geometry_mismatch', 'observation_timeout', 'ambiguous_target', 'identity_unavailable', 'inventory_failed', 'internal', 'foreground_disallowed', 'invalid_interaction_policy', 'capability_unavailable', 'not_sent', 'foreground_resource_busy', 'target_identity_required', 'foreground_target_changed', 'native_cleanup_pending', 'native_outcome_capacity', 'secure_field', 'denied', 'invalid_actions', 'invalid_authorization_wait', 'clipboard_conflict', 'clipboard_restore_failed', 'clipboard_unavailable', 'clipboard_format_unsupported', 'clipboard_too_large', 'foreground_receiver_unverified', 'file_chooser_delivery_uncertain', 'file_chooser_unverified', 'file_chooser_foreground_navigation_required', 'file_chooser_foreground_confirmation_required', 'root_not_granted', 'root_not_writable', 'file_access_unavailable', 'file_upload_uncertain', 'upload_commit_uncertain', 'destination_exists', 'hash_mismatch', 'file_access_cancelled', 'file_upload_expired', 'client_not_ready'];
 export const safeId = uuid;
 export function safeVersion(value) { return typeof value === 'string' && /^\d{1,5}\.\d{1,5}\.\d{1,5}(?:[-+][a-zA-Z0-9.-]{1,32})?$/.test(value) ? value : null; }
 export function safeBuild(value) {
@@ -19,10 +19,10 @@ export function safeBuild(value) {
 }
 export function safeConflict(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
-  return { kind: pick(value.kind, ['key', 'pointer']), scope: pick(value.scope, ['process', 'desktop']),
+  return { kind: pick(value.kind, ['key', 'pointer']), scope: pick(value.scope, ['window', 'process', 'desktop']),
     input_type: pick(value.input_type, ['key_down', 'modifier', 'pointer_down', 'pointer_move', 'pointer_drag', 'wheel', 'unknown']),
     ownership: pick(value.ownership, ['known', 'unknown']),
-    reason: pick(value.reason, ['target_process_input', 'unknown_input_owner', 'missing_target_identity', 'foreground_input', 'foreground_resource_busy']),
+    reason: pick(value.reason, ['target_window_input', 'target_process_input', 'unknown_input_owner', 'missing_target_identity', 'foreground_input', 'foreground_resource_busy']),
     target_pid: positive(value.target_pid), window_id: positive(value.window_id) };
 }
 export function actionKinds(actions) {
@@ -30,6 +30,22 @@ export function actionKinds(actions) {
     type: pick(action?.type, ACTIONS) || 'unknown',
     ...(action?.type === 'act_window' ? { action: pick(action.action?.type, ['click', 'double_click', 'open', 'move', 'drag', 'scroll', 'press', 'type', 'paste', 'focus_field', 'choose_file']) || 'unknown' } : {}),
   }));
+}
+
+function receiptTransport(r) {
+  const oneSemanticAttempt = r.route === 'semantic' && r.transaction?.ax_actions_attempted === 1
+    && (r.execution?.events_posted ?? r.transaction?.events_posted) === 0
+    && (r.execution?.events_posted === undefined || r.execution.events_posted === 0)
+    && (r.transaction?.events_posted === undefined || r.transaction.events_posted === 0)
+    && (r.execution?.ax_actions_attempted === undefined || r.execution.ax_actions_attempted === 1);
+  const press = oneSemanticAttempt && r.type === 'ax_action' && r.action === 'press' && r.mechanism === 'press';
+  const setValue = oneSemanticAttempt && r.type === 'ax_set_value' && r.mechanism === 'AXValue';
+  return {
+    route: pick(press || setValue ? 'accessibility' : r.route || r.transaction?.route,
+      ['background', 'foreground', 'accessibility', 'existing_background_pointer', 'ax_press', 'ax_open', 'ax_show_menu', 'native_pointer', 'native_keyboard', 'ax_selected_text']),
+    mechanism: pick(press ? 'AXPress' : r.mechanism,
+      ['AXPress', 'AXValue', 'AXOpen', 'AXShowMenu', 'AXSelectedText', 'AXMenuItem', 'SLEventPostToPid', 'CGEventPostToPid', 'NSRunningApplicationActivate', 'NSWorkspaceActivate', 'CGEventUnicode', 'CGEventKey', 'AXFileChooser', 'SLEventPostToPid:paste', 'CGEventKey:foreground_paste']),
+  };
 }
 export function resultDiagnostic(result) {
   const error = result?.error && typeof result.error === 'object' && !Array.isArray(result.error) ? result.error : {};
@@ -54,8 +70,7 @@ export function resultDiagnostic(result) {
       const r = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
       return {
       type: pick(r?.type, ACTIONS) || 'unknown',
-      route: pick(r.route || r.transaction?.route, ['background', 'foreground', 'accessibility', 'existing_background_pointer', 'ax_press', 'ax_open', 'ax_show_menu', 'native_pointer', 'native_keyboard', 'ax_selected_text']),
-      mechanism: pick(r.mechanism, ['AXPress', 'AXOpen', 'AXShowMenu', 'AXSelectedText', 'AXMenuItem', 'SLEventPostToPid', 'CGEventPostToPid', 'NSRunningApplicationActivate', 'NSWorkspaceActivate', 'CGEventUnicode', 'CGEventKey', 'AXFileChooser', 'SLEventPostToPid:paste']),
+      ...receiptTransport(r),
       delivery_state: pick(r.execution?.delivery_state || r.delivery_state, ['not_sent', 'sent', 'partial', 'uncertain', 'partial_or_uncertain', 'unknown']),
       events_posted: count(r.execution?.events_posted),
       ax_actions_attempted: count(r.execution?.ax_actions_attempted ?? r.transaction?.ax_actions_attempted),
@@ -101,23 +116,13 @@ export function safeRecovery(value) {
 export function diagnostic(log, event, fields) { log.info(`diagnostic ${JSON.stringify({ event, ...fields })}`); }
 export function interactionPolicy(value) {
   if (value === undefined) return undefined;
-  if (!['background_only', 'background_preferred', 'foreground_allowed'].includes(value)) throw Object.assign(new Error('interaction_policy must be background_only|background_preferred|foreground_allowed'), { status: 400, code: 'invalid_interaction_policy' });
+  if (value !== 'background_preferred') throw Object.assign(new Error('interaction_policy must be background_preferred'), { status: 400, code: 'invalid_interaction_policy' });
   return value;
 }
 export function foregroundActions(actions) {
   return actions.some(a => ['click', 'double_click', 'move', 'drag', 'scroll', 'keypress', 'focus_app'].includes(a?.type)
-    || a?.type === 'act_window' && a.action?.type === 'press' && a.action.delivery_mode === 'foreground'
+    || a?.type === 'act_window' && ['press', 'paste'].includes(a.action?.type) && a.action.delivery_mode === 'foreground'
     || a?.type === 'type' && a.delivery_mode === 'foreground');
-}
-
-export const STRICT_BACKGROUND_POINTER = 'strict_background_pointer_v1';
-// These intents may fall through an eligible AX lookup to finite native mouse
-// delivery. Older clients ignore the background policy, so require native
-// noninterference refusal support before any prefix of the batch is dispatched.
-export function needsStrictBackgroundPointer(actions, policy) {
-  return policy === 'background_only' && actions.some(action =>
-    ['background_click', 'background_double_click', 'background_drag'].includes(action?.type)
-    || action?.type === 'act_window' && ['click', 'double_click', 'drag', 'focus_field'].includes(action.action?.type));
 }
 
 // Preferred mode is a semantic contract, never a gateway-side retry policy.
@@ -136,7 +141,7 @@ export function safeContinuation(value) {
 export function safeIncident(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
   return { reason: pick(value.reason, ERROR_CODES),
-    next_step: pick(value.next_step, ['observe_then_replan', 'rebind_then_observe', 'wait_for_user', 'stop_and_report', 'choose_supported_route', 'wait_for_user_resume', 'inspect_execution_outcome', 'wait_for_target_release', 'verify_effect_then_plan', 'wait_for_authorization']),
+    next_step: pick(value.next_step, ['observe_then_replan', 'rebind_then_observe', 'wait_for_user', 'stop_and_report', 'choose_supported_route', 'wait_for_user_resume', 'wait_for_screen_unlock', 'inspect_execution_outcome', 'wait_for_target_release', 'verify_effect_then_plan', 'wait_for_authorization']),
     automatic_replay_allowed: typeof value.automatic_replay_allowed === 'boolean' ? value.automatic_replay_allowed : null,
     action_sequence: (Array.isArray(value.action_sequence) ? value.action_sequence : []).slice(0, 10).map(step => ({
       index: count(step?.index), type: pick(step?.type, ACTIONS),
@@ -158,7 +163,7 @@ export function safeTaskContinuation(value) {
     mutation_requires_fresh_plan: typeof value.mutation_requires_fresh_plan === 'boolean' ? value.mutation_requires_fresh_plan : null,
     verify_previous_effect: typeof value.verify_previous_effect === 'boolean' ? value.verify_previous_effect : null,
     require_confirmed_cleanup: typeof value.require_confirmed_cleanup === 'boolean' ? value.require_confirmed_cleanup : null,
-    next_step: pick(value.next_step, ['wait_for_user_resume', 'inspect_execution_outcome',
+    next_step: pick(value.next_step, ['wait_for_user_resume', 'wait_for_screen_unlock', 'inspect_execution_outcome',
       'wait_for_target_release', 'observe_then_replan', 'rebind_then_observe', 'verify_effect_then_plan', 'wait_for_authorization']),
     task_continuation_allowed: typeof value.task_continuation_allowed === 'boolean' ? value.task_continuation_allowed : null,
     automatic_replay_allowed: typeof value.automatic_replay_allowed === 'boolean' ? value.automatic_replay_allowed : null,

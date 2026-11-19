@@ -5,6 +5,37 @@ import { actParams } from '../scripts/computer.js';
 import { startService, cli, postJSON, SimDevice, sleep } from './helpers.js';
 
 const diagnostics = logs => logs.split('\n').filter(l => l.includes('diagnostic ')).map(l => JSON.parse(l.slice(l.indexOf('diagnostic ') + 11)));
+test('actual explicit AX press and setter receipts retain canonical method without asserting effect', () => {
+  for (const [type, mechanism, expected] of [['ax_action','press','AXPress'],['ax_set_value','AXValue','AXValue']]) {
+    const result = resultDiagnostic({ status: 'ok', action_results: [{ type, route: 'semantic', action: 'press',
+      mechanism, ref: 'PRIVATE_REF', value: 'PRIVATE_VALUE', transaction: { ax_actions_attempted: 1, events_posted: 0 },
+      execution: { delivery_state: 'unknown', events_posted: 0, cleanup: { completed: false } } }] });
+    assert.equal(result.receipts[0].route, 'accessibility');
+    assert.equal(result.receipts[0].mechanism, expected);
+    assert.equal(result.receipts[0].delivery_state, 'unknown');
+    assert.equal(result.receipts[0].cleanup_completed, false);
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE_|effect_verified/);
+  }
+});
+
+test('semantic method normalization never guesses from arbitrary action strings or missing attempt evidence', () => {
+  for (const change of [
+    r => { r.type = 'type'; }, r => { r.action = 'focus'; }, r => { r.route = 'foreground'; },
+    r => { r.transaction.ax_actions_attempted = 0; }, r => { r.transaction.ax_actions_attempted = 2; },
+    r => { r.transaction.events_posted = 2; }, r => { r.execution = { events_posted: 2 }; },
+    r => { r.transaction.events_posted = 2; r.execution = { events_posted: 0 }; },
+    r => { r.execution = { events_posted: 0, ax_actions_attempted: 2 }; },
+    r => { r.execution = { events_posted: null }; },
+    r => { delete r.transaction; }, r => { r.mechanism = 'PRIVATE_METHOD'; },
+  ]) {
+    const receipt = { type: 'ax_action', route: 'semantic', action: 'press', mechanism: 'press',
+      transaction: { ax_actions_attempted: 1, events_posted: 0 } }; change(receipt);
+    const result = resultDiagnostic({ status: 'ok', action_results: [receipt] });
+    assert.equal(result.receipts[0].mechanism, null);
+    assert.doesNotMatch(JSON.stringify(result), /PRIVATE_METHOD/);
+  }
+});
+
 test('diagnostic allowlists reject payloads and log injection', () => {
   const secret = 'SENSITIVE_CHAT_OR_PATH';
   const r = resultDiagnostic({ status: secret, executed: -1, error: { code: secret, message: secret, details: {
@@ -22,11 +53,11 @@ test('diagnostic allowlists reject payloads and log injection', () => {
   assert.doesNotMatch(JSON.stringify(resultDiagnostic({ error: null, action_results: [null, 3, [], 'secret'] })), /secret/);
 });
 
-test('CLI defaults to preferred, preserves explicit policy, and retains strict opt-out', () => {
+test('CLI has one preferred policy and rejects removed alternatives', () => {
   assert.equal(actParams('[{"type":"screenshot"}]', {}).params.interaction_policy, 'background_preferred');
   assert.equal(actParams('[{"type":"focus_app","bundle_id":"test.app"}]', {}).params.interaction_policy, 'background_preferred');
-  assert.equal(actParams('[{"type":"focus_app","bundle_id":"test.app"}]', { allowForeground: true }).params.interaction_policy, 'foreground_allowed');
-  assert.equal(actParams('{"actions":[{"type":"screenshot"}],"interaction_policy":"foreground_allowed"}', {}).params.interaction_policy, 'foreground_allowed');
+  assert.equal(actParams('[{"type":"focus_app","bundle_id":"test.app"}]', { allowForeground: true }).params.interaction_policy, 'background_preferred');
+  assert.throws(() => actParams('{"actions":[{"type":"screenshot"}],"interaction_policy":"foreground_allowed"}', {}), /interaction_policy/);
   assert.throws(() => actParams('{"actions":[{"type":"screenshot"}],"interaction_policy":"bogus"}', {}), /interaction_policy/);
 });
 
@@ -41,14 +72,13 @@ test('gateway enforces explicit strict opt-out while preferred default permits a
       [{ type: 'type', text: 'never log', delivery_mode: 'foreground' }],
     ]) {
       const r = await postJSON(`${svc.agentURL}/v1/execute`, { device: dev.deviceId, action: 'computer.batch', params: { actions, interaction_policy: 'background_only' } }, { 'X-Computer-Remote-Token': svc.token() });
-      assert.equal(r.json.status_code, 409); assert.equal(r.json.body.error.code, 'foreground_disallowed');
-      assert.equal(r.json.body.delivery_state, 'not_sent'); assert.equal(r.json.body.recovery.foreground_activation_required, false);
+      assert.equal(r.json.status_code, 400); assert.equal(r.json.body.error, 'invalid_interaction_policy');
       assert.equal(dev.requests.length, initial);
     }
     const denied = await cli(svc, ['act', '{"actions":[{"type":"focus_app","bundle_id":"test.app"}],"interaction_policy":"background_only"}']);
-    assert.equal(denied.json.code, 'foreground_disallowed'); assert.equal(denied.json.recovery.disposition, 'use_background_window');
+    assert.equal(denied.json.code, 'invalid_interaction_policy');
     const allowed = await cli(svc, ['act', '[{"type":"focus_app","bundle_id":"test.app"}]', '--allow-foreground']);
-    assert.equal(allowed.code, 0); assert.equal(dev.requests.at(-1).interaction_policy, 'foreground_allowed');
+    assert.equal(allowed.code, 0); assert.equal(dev.requests.at(-1).interaction_policy, 'background_preferred');
     const sentBeforeLegacy = dev.requests.length;
     const legacy = await postJSON(`${svc.agentURL}/v1/execute`, { device: dev.deviceId, action: 'computer.batch', params: { actions: [{ type: 'focus_app', bundle_id: 'test.app' }] } }, { 'X-Computer-Remote-Token': svc.token() });
     assert.equal(legacy.json.status_code, 200);

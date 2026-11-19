@@ -102,3 +102,23 @@ test('monitor-loss event and failure are logged without takeover or session roll
     assert.doesNotMatch(svc.logs(), /NEVER_LOG_MONITOR_PRIVATE/);
   } finally { dev.close(); await svc.stop(); }
 });
+
+
+test('window conflict metadata survives result and session diagnostics without accepting private values', () => {
+  const conflict = { kind: 'pointer', scope: 'window', input_type: 'pointer_down', ownership: 'known',
+    reason: 'target_window_input', target_pid: 501, window_id: 7001,
+    raw: 'PRIVATE_WINDOW_TITLE_OR_CONTENT' };
+  const expected = { kind: 'pointer', scope: 'window', input_type: 'pointer_down', ownership: 'known',
+    reason: 'target_window_input', target_pid: 501, window_id: 7001 };
+  const result = resultDiagnostic({ status: 'error', error: { code: 'user_input_conflict', details: { conflict } },
+    diagnostics: { takeover: { conflict } } });
+  assert.deepEqual(result.conflict, expected);
+  assert.deepEqual(result.diagnostics.conflict, expected);
+  assert.deepEqual(safeCallContext({ conflict }).conflict, expected);
+  assert.doesNotMatch(JSON.stringify(result), /PRIVATE_WINDOW_TITLE_OR_CONTENT/);
+  const invalid = safeCallContext({ conflict: { ...conflict,
+    scope: 'PRIVATE_WINDOW_TITLE_OR_CONTENT', reason: 'PRIVATE_WINDOW_TITLE_OR_CONTENT' } });
+  assert.equal(invalid.conflict.scope, null);
+  assert.equal(invalid.conflict.reason, null);
+  assert.doesNotMatch(JSON.stringify(invalid), /PRIVATE_WINDOW_TITLE_OR_CONTENT/);
+});

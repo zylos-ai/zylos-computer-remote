@@ -10,15 +10,16 @@ const execute = (svc, dev, params) => postJSON(`${svc.agentURL}/v1/execute`, {
   device: dev.deviceId, action: 'computer.batch', params,
 }, { 'X-Computer-Remote-Token': svc.token() });
 
-test('normal CLI permits an explicit agent foreground plan while strict opt-out remains hard', () => {
+test('CLI uses preferred for foreground plans and rejects removed policies', () => {
   const plan = { actions: [{ type: 'focus_app', bundle_id: 'test.app' }], target_app: 'test.app' };
   const normal = actParams(JSON.stringify(plan), {});
   assert.equal(normal.params.interaction_policy, 'background_preferred');
   assert.equal(normal.params.target_app, 'test.app');
   assert.equal(normal.params.actions.length, 1);
-  assert.throws(() => actParams(JSON.stringify({ ...plan, interaction_policy: 'background_only' }), {}), error => error.code === 'foreground_disallowed');
-  assert.equal(actParams(JSON.stringify({ ...plan, interaction_policy: 'background_only', actions: [{ type: 'screenshot' }] }), { allowForeground: true }).params.interaction_policy, 'background_only');
-  assert.equal(actParams(JSON.stringify(plan), { allowForeground: true }).params.interaction_policy, 'foreground_allowed');
+  for (const policy of ['background_only', 'foreground_allowed']) {
+    assert.throws(() => actParams(JSON.stringify({ ...plan, interaction_policy: policy }), {}), error => error.code === 'invalid_interaction_policy');
+  }
+  assert.equal(actParams(JSON.stringify(plan), { allowForeground: true }).params.interaction_policy, 'background_preferred');
 });
 
 test('preferred default rejects unqualified clients before any prefix and forwards once to qualified clients', async () => {
@@ -55,8 +56,8 @@ test('bound foreground keys are globally guarded and separately capability-gated
     await dev.pair((await cli(svc, ['pair-code'])).json.code); await dev.connect({ capabilities: caps });
     const before = dev.requests.length;
     const strict = await execute(svc, dev, { actions: [action], interaction_policy: 'background_only' });
-    assert.equal(strict.json.status_code, 409);
-    assert.equal(strict.json.body.error.code, 'foreground_disallowed');
+    assert.equal(strict.json.status_code, 400);
+    assert.equal(strict.json.body.error, 'invalid_interaction_policy');
     const missing = await execute(svc, dev, { actions: [action] });
     assert.equal(missing.json.status_code, 426);
     assert.deepEqual(missing.json.body.error.missing_capabilities, ['foreground_window_key_v1']);
@@ -74,10 +75,10 @@ test('bound foreground keys are globally guarded and separately capability-gated
 test('replacement connections cannot inherit foreground bound-key capability', async () => {
   const hub = new Hub({ callTimeoutMs: 20 }, { info() {} }); let sends = 0;
   const conn = () => new DeviceConn({ readyState: 1, send() { sends++; }, close() {}, terminate() {} }, 'd');
-  const base = ['window_actions_v1','app_window_handles_v1','window_observation_v1'];
+  const base = ['window_actions_v1','app_window_handles_v1','window_observation_v1',BACKGROUND_PREFERRED_POLICY];
   const admitted = conn(); admitted.capabilities = [...base,'foreground_window_key_v1']; hub.register(admitted);
   const replacement = conn(); replacement.capabilities = base; hub.register(replacement);
-  const r = await hub.dispatch('d', { call_id: 'bound-key', interaction_policy: 'foreground_allowed',
+  const r = await hub.dispatch('d', { call_id: 'bound-key', interaction_policy: 'background_preferred',
     required_capabilities: ['foreground_window_key_v1'], actions: [{ type: 'act_window', handle: 'h', observation_id: 'o',
       action: { type: 'press', key: 'cmd+shift+g', delivery_mode: 'foreground' } }] });
   assert.equal(r.error, 'capability_unavailable');

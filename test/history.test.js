@@ -5,12 +5,61 @@ import os from 'node:os';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { OperationHistory, historyRecord, validateHistoryQuery, HISTORY_LIMITS } from '../src/lib/history.js';
+import { createFeedbackProvenance } from '../src/lib/effect-feedback.js';
 import { startService, cli, postJSON, SimDevice, sleep } from './helpers.js';
 const device = 'ec07be16-41bf-462c-a5e0-d12b7e6e1919';
 const other = '784ce814-94a6-44e8-8d1c-b21aa2e68b53';
 const now = Date.now();
 const root = () => fs.mkdtempSync(path.join(os.tmpdir(),'history-test-'));
 const record = (d = device, stamp = now) => historyRecord({ deviceId: d, now: stamp, app: 'com.tencent.xinWeChat', policy: 'background_preferred', actions: [{ type: 'type', delivery_mode: 'foreground', text: 'SECRET' }], result: { call_id: crypto.randomUUID(), session_id: crypto.randomUUID(), status: 'ok', executed: 1, action_results: [{ type: 'type', route: 'foreground', mechanism: 'CGEventUnicode', execution: { delivery_state: 'sent', events_posted: 4, cleanup: { completed: true } } }] } });
+
+test('semantic addressed scope indexes only the app and never supplies effect provenance or private metadata', () => {
+  for (const type of ['ax_action','ax_set_value']) {
+    const action = { type, ref: 'PRIVATE_REF', value: 'PRIVATE_VALUE', action: 'press' };
+    const result = { status: 'ok', executed: 1, call_id: crypto.randomUUID(), session_id: crypto.randomUUID(),
+      action_results: [{ type, mechanism: type === 'ax_action' ? 'press' : 'AXValue',
+        addressed_scope: { version: 1, kind: 'validated_exact_semantic_ref', bundle_id: 'com.google.Chrome',
+          pid: 123, window_id: 456, process_start_identity: 'PRIVATE_BIRTH' } }] };
+    const context = createFeedbackProvenance().context([action], result, crypto.randomUUID(), now);
+    assert.equal(context, undefined);
+    const stored = historyRecord({ deviceId: device, actions: [action], result, verificationContext: context, now });
+    assert.deepEqual(stored.app_bundles, ['com.google.Chrome']);
+    assert.equal(stored.effect_verified, false);
+    assert.equal(stored.automatic_replay_allowed, false);
+    assert.equal(stored.verification_context, undefined);
+    assert.doesNotMatch(JSON.stringify(stored), /PRIVATE_|addressed_scope|window_id|process_start_identity/);
+  }
+});
+
+test('history preserves actual explicit AX method metadata while effect remains unreviewed', () => {
+  for (const [type, mechanism, expected] of [['ax_action','press','AXPress'],['ax_set_value','AXValue','AXValue']]) {
+    const stored = historyRecord({ deviceId: device, actions: [{ type, ref: 'PRIVATE_REF', value: 'PRIVATE_VALUE' }],
+      result: { status: 'ok', executed: 1, action_results: [{ type, action: 'press', route: 'semantic', mechanism,
+        transaction: { ax_actions_attempted: 1, events_posted: 0 },
+        execution: { delivery_state: 'sent', events_posted: 0, cleanup: { completed: true } } }] }, now });
+    assert.equal(stored.receipts[0].route, 'accessibility');
+    assert.equal(stored.receipts[0].mechanism, expected);
+    assert.equal(stored.effect_verified, false);
+    assert.equal(stored.verification_context, undefined);
+    assert.doesNotMatch(JSON.stringify(stored), /PRIVATE_/);
+  }
+});
+
+test('malformed semantic scopes and post-action snapshots never create app indexing', () => {
+  const original = { version: 1, kind: 'validated_exact_semantic_ref', bundle_id: 'com.google.Chrome',
+    pid: 123, window_id: 456, process_start_identity: 'birth-original' };
+  for (const change of [
+    s => { s.version = 2; }, s => { s.kind = 'post_snapshot'; }, s => { s.bundle_id = '/private/path'; },
+    s => { s.pid = 0; }, s => { s.window_id = -1; }, s => { delete s.process_start_identity; },
+    s => { s.process_start_identity = ''; }, s => { s.label = 'PRIVATE_VALUE'; },
+  ]) {
+    const scope = { ...original }; change(scope);
+    const stored = historyRecord({ deviceId: device, actions: [{ type: 'ax_action', ref: 'PRIVATE_REF' }],
+      result: { status: 'ok', post_ax_snapshot: { target: original },
+        action_results: [{ type: 'ax_action', addressed_scope: scope }] }, now });
+    assert.deepEqual(stored.app_bundles, []);
+  }
+});
 
 test('history reconstructs strict non-content schema and never grants effect/replay authority', () => {
   const secret = 'SECRET_PATH_TEXT_KEY_URL_TOKEN';
@@ -108,6 +157,8 @@ test('changed managed file or directory invalidates cache and never follows the 
 });
 
 test('authenticated loopback history API/CLI records safe receipts, isolates devices and never dispatches history', async () => {
+  assert.doesNotMatch('{"call_id":"a4391e85-ca10-498f-b646-1393fec222e4"}', /"b64"\s*:/);
+  assert.match('{"b64":"fixture-payload"}', /"b64"\s*:/);
   const svc=await startService(),dev=new SimDevice({baseURL:svc.deviceURL});
   try{
     await dev.pair((await cli(svc,['pair-code'])).json.code);await dev.connect({capabilities:['background_preferred_policy_v1','window_actions_v1','app_window_handles_v1','window_observation_v1','background_window_type_text']});
@@ -124,7 +175,7 @@ test('authenticated loopback history API/CLI records safe receipts, isolates dev
     assert.equal(history.code,0,history.stderr);assert.equal(history.json.calls.length,2);assert.ok(history.json.calls.some(r=>r.history_id===result.json.history.history_id));assert.ok(history.json.calls.some(r=>r.history_id===bound.json.history.history_id));
     assert.equal(history.json.calls.find(r=>r.history_id===result.json.history.history_id).actions[0].delivery_mode,'foreground');assert.equal(history.json.calls[0].effect_verified,false);
     assert.equal(history.json.automatic_replay_allowed,false);assert.equal(history.json.requires_fresh_observation,true);assert.equal(dev.requests.length,before);
-    const file=path.join(svc.dir,'operation-history/calls.json');assert.doesNotMatch(fs.readFileSync(file,'utf8'),/SECRET|text|target_app|task_hint|observation_id|handle|b64/);
+    const file=path.join(svc.dir,'operation-history/calls.json');assert.doesNotMatch(fs.readFileSync(file,'utf8'),/SECRET|text|target_app|task_hint|observation_id|handle|"b64"\s*:/);
     const bad=await cli(svc,['history','--limit','100000']);assert.equal(bad.code,1);assert.equal(dev.requests.length,before);
     const missing=await cli(svc,['history','--device',other]);assert.equal(missing.json.code,'unknown_device');
   }finally{dev.close();await svc.stop();}

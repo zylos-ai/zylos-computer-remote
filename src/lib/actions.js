@@ -1,3 +1,8 @@
+import { AX_PAGE_ACTIONS, isAxPageAction, validateAxPageRequest, requiredSemanticActionCapabilities } from './semantic-action-contract.js';
+import { sanitizeStrictAxObservationResult } from './strict-ax-observation.js';
+import { sanitizeKeyboardDiagnosticResult } from './keyboard-diagnostics-result.js';
+import {sanitizeForegroundOwnerResult} from './foreground-owner-result.js';
+import { exactCaptureMetadata, exactCaptureFailure, exactCaptureDiagnostics } from './exact-capture-metadata.js';
 // Agent-side action normalization and result interpretation. Copied (not
 // imported) from zylos-openmax-computer-use src/cli/computer.js so both
 // surfaces accept the same shapes: wire-protocol §6 actions pass through, and
@@ -5,9 +10,10 @@
 // scroll_direction, ...) are mapped onto them.
 
 import fs from 'node:fs';
+import { maskedCaptureMetadata } from './masked-capture-metadata.js';
 import os from 'node:os';
 import path from 'node:path';
-import { WINDOW_ACTIONS, normalizeWindowAction, requiredWindowCapabilities } from './window-actions.js';
+import { WINDOW_ACTIONS, normalizeWindowAction, requiredWindowCapabilities, rejectUnboundScrollPosition } from './window-actions.js';
 import { interactionPolicy, safeNativeOutcomes, safePhaseTiming } from './diagnostics.js';
 
 export const MAX_BATCH = 10;
@@ -118,6 +124,10 @@ function normalizeUntil(a, i) {
 export function normalizeAction(a, i = 0) {
   if (!a || typeof a !== 'object' || Array.isArray(a)) throw bad(`actions[${i}] must be an object`);
   const t = a.type || a.action;
+  rejectUnboundScrollPosition({ ...a, type: t });
+  if (Object.hasOwn(a, 'scroll_unit')) throw bad('scroll_unit is supported only on a bound act_window scroll action');
+  if (t !== 'act_window' && Object.hasOwn(a.action || {}, 'scroll_unit')) throw bad('scroll_unit is supported only on a bound act_window scroll action');
+  if (Object.hasOwn(a, 'ax_read_only') && !['get_window', 'observe_window'].includes(t)) throw bad('ax_read_only is only supported by get_window and observe_window');
   if (WINDOW_ACTIONS.has(t)) return normalizeWindowAction({ ...a, type: t });
   switch (t) {
     case 'screenshot': return { type: 'screenshot' };
@@ -158,8 +168,8 @@ export function normalizeAction(a, i = 0) {
       }
       return {
         type: 'ax_snapshot',
-        max_depth: Number.isInteger(a.max_depth) ? Math.max(0, Math.min(8, a.max_depth)) : 5,
-        max_nodes: Number.isInteger(a.max_nodes) ? Math.max(1, Math.min(256, a.max_nodes)) : 128,
+        max_depth: Number.isInteger(a.max_depth) ? Math.max(0, Math.min(32, a.max_depth)) : 5,
+        max_nodes: Number.isInteger(a.max_nodes) ? Math.max(1, Math.min(1024, a.max_nodes)) : 128,
         ...(a.bundle_id ? { bundle_id: a.bundle_id } : {}),
         ...(Number.isInteger(a.pid) ? { pid: a.pid } : {}),
         ...(a.window_id ? { window_id: a.window_id } : {}),
@@ -178,7 +188,14 @@ export function normalizeAction(a, i = 0) {
       // provide an explicit `type: "ax_action"`, preserve their wire-level
       // `action: "focus"` instead of silently falling back to `press`.
       const action = a.ax_action || a.name || (a.type === 'ax_action' ? a.action : null) || 'press';
-      if (!['press', 'focus', 'show_menu', 'confirm', 'cancel', 'increment', 'decrement'].includes(action)) throw bad(`actions[${i}] ax_action has unsupported action`);
+      if (!['press', 'focus', 'show_menu', 'confirm', 'cancel', 'increment', 'decrement', ...AX_PAGE_ACTIONS].includes(action)) throw bad(`actions[${i}] ax_action has unsupported action`);
+      if (isAxPageAction(action)) {
+        validateAxPageRequest({ ...a, type: 'ax_action', action });
+        return { type: 'ax_action', ref: a.ref, action,
+          ...(a.bundle_id !== undefined ? { bundle_id: a.bundle_id } : {}),
+          ...(a.pid !== undefined ? { pid: a.pid } : {}),
+          ...(a.window_id !== undefined ? { window_id: a.window_id } : {}), ...normalizeExpect(a, i) };
+      }
       return { type: 'ax_action', ref: a.ref, action };
     }
     case 'ax_set_value': {
@@ -260,13 +277,18 @@ export function buildBatchParams(p) {
   if (!Array.isArray(actions) || actions.length === 0) throw bad('actions must be a non-empty array');
   if (actions.length > MAX_BATCH) throw bad(`at most ${MAX_BATCH} actions per call - split the batch`);
   const normalized = actions.map(normalizeAction);
+  if(normalized.some(a=>a.type==='get_foreground_owner')) {
+    if(normalized.length!==1||p.target_app!==undefined||p.screenshot_after!==false
+      ||(p.authorization_wait_ms!==undefined&&p.authorization_wait_ms!==0))
+      throw bad('get_foreground_owner requires one action, no target_app, screenshot_after:false and no authorization wait');
+  }
   for (let i = 0; i < normalized.length; i += 1) {
     if (['background_click', 'background_double_click', 'background_move', 'background_drag', 'background_scroll', 'background_keypress', 'background_type'].includes(normalized[i].type)
       && !normalized[i].bundle_id && !p.target_app) {
       throw bad(`actions[${i}] ${normalized[i].type} needs bundle_id or target_app`);
     }
   }
-  const required = [...new Set([...requiredWindowCapabilities(normalized), ...(normalized.some(a => a.type === 'type' && a.delivery_mode === 'foreground' && a.window_id !== undefined) ? ['foreground_window_text_v1'] : [])])];
+  const required = [...new Set([...requiredWindowCapabilities(normalized), ...requiredSemanticActionCapabilities(normalized), ...(normalized.some(a => a.type === 'type' && a.delivery_mode === 'foreground' && a.window_id !== undefined) ? ['foreground_window_text_v1'] : [])])];
   const out = { actions: normalized, ...(required.length ? { required_capabilities: required } : {}) };
   const policy = interactionPolicy(p.interaction_policy);
   if (policy !== undefined) out.interaction_policy = policy;
@@ -282,6 +304,7 @@ export function buildBatchParams(p) {
 }
 
 const GUIDANCE = {
+  screen_locked: 'Screen is locked（屏幕已锁定）. Wait for the owner to unlock the Mac locally, then bind and observe the target again. Do not unlock automatically or replay input.',
   device_offline: 'The Mac is offline (menu-bar app closed, Mac asleep, or no network). Do not retry in a loop; tell the owner and ask them to open Coco Computer Use.',
   device_timeout: 'Delivery and cleanup may be unknown. Do not replay the mutation or infer Pause. Inspect fresh state read-only; block the conflicting write resource until its outcome is known.',
   delivery_uncertain: 'Input may already have reached the target. Do not repeat it or switch input routes. Inspect the exact target and expected effect read-only; unresolved delivery or cleanup keeps that resource blocked.',
@@ -323,11 +346,14 @@ export function saveScreenshot(shot, callId) {
 }
 
 /** Turn the execute envelope {status_code, body} into the agent-facing result. */
-export function interpretExecute(data, { save = saveScreenshot } = {}) {
+export function interpretExecute(data, { save = saveScreenshot, captureBackend, keyboardDiagnostics = false, foregroundOwner = false, strictAx = {} } = {}) {
   const statusCode = Number(data?.status_code) || 0;
   let body = data?.body;
   if (typeof body === 'string') { try { body = JSON.parse(body); } catch { body = { error: body }; } }
   body = body && typeof body === 'object' ? body : {};
+  body = sanitizeStrictAxObservationResult(body, strictAx);
+  body = sanitizeKeyboardDiagnosticResult(body, keyboardDiagnostics);
+  body = sanitizeForegroundOwnerResult(body, foregroundOwner);
 
   const status = body.status || (typeof body.error === 'string' ? body.error : null) || (statusCode === 200 ? 'ok' : 'error');
   const out = { ok: statusCode === 200 && status === 'ok', status_code: statusCode, status };
@@ -338,7 +364,11 @@ export function interpretExecute(data, { save = saveScreenshot } = {}) {
   }
   if (body.native_outcomes !== undefined) out.native_outcomes = safeNativeOutcomes(body.native_outcomes, { includeBundle: true });
   if (body.frontmost_app) out.frontmost_app = body.frontmost_app;
-  if (body.error && typeof body.error === 'object') out.error = body.error;
+  if (body.foreground_owner) out.foreground_owner = body.foreground_owner;
+  if (body.error && typeof body.error === 'object') {
+    const captureSelection = exactCaptureFailure(body.error.details?.capture_selection, captureBackend);
+    out.error = captureSelection ? { code: body.error.code, message: String(body.error.message || body.error.code).slice(0, 500), details: { capture_selection: captureSelection, ...exactCaptureDiagnostics(body.error.details) } } : body.error;
+  }
   else if (body.message) out.error = { code: status, message: body.message };
   if (Array.isArray(body.apps)) out.apps = body.apps;
   if (Array.isArray(body.windows)) out.windows = body.windows;
@@ -352,12 +382,39 @@ export function interpretExecute(data, { save = saveScreenshot } = {}) {
   for (const key of ['app_handle', 'window_handle']) {
     if (body[key] !== undefined) out[key] = body[key];
   }
+  // Validate both proofs before saving any image or publishing a partial result.
+  const sceneProof = maskedCaptureMetadata(body.screenshot?.capture_metadata);
+  const nestedMetadata = body.observation?.screenshot?.capture_metadata;
+  // Bound-window capture has a separate legacy routing contract. Only masked
+  // scene proof uses this allowlist; do not misinterpret exact-window metadata.
+  const hasSceneProof = nestedMetadata && ['order_source', 'membership_source', 'relative_order_proof',
+    'scene_assurance', 'source_count', 'sources'].some(key => Object.hasOwn(nestedMetadata, key));
+  const observationProof = hasSceneProof || nestedMetadata?.backend === 'authorized_window_composite'
+    ? maskedCaptureMetadata(nestedMetadata) : null;
+  // Verify canonical and nested exact-window evidence before saving any raster.
+  const hasRaster = !!body.observation?.screenshot?.b64;
+  // An explicit read-only refusal has no successful capture proof. Never let
+  // its legacy/raw canonical object bypass the allowlist without a raster.
+  if (captureBackend !== undefined && !hasRaster && (body.observation?.capture_metadata != null || nestedMetadata != null)) throw Object.assign(new Error('Explicit capture refusal contains unproved capture metadata'), { code: 'capture_failed' });
+  const canonicalExact = exactCaptureMetadata(body.observation?.capture_metadata, hasRaster ? captureBackend : undefined);
+  const nestedExact = exactCaptureMetadata(nestedMetadata, hasRaster ? captureBackend : undefined);
+  if (canonicalExact || nestedExact) {
+    if (!canonicalExact || !nestedExact || JSON.stringify(canonicalExact) !== JSON.stringify(nestedExact)) throw Object.assign(new Error('Exact-window capture metadata disagrees across observation'), { code: 'capture_failed' });
+  }
+  const selectionFailure = exactCaptureFailure(body.observation?.screenshot_error?.capture_selection, captureBackend);
   if (body.observation && typeof body.observation === 'object') {
     const { screenshot, ...metadata } = body.observation;
+    if (canonicalExact) metadata.capture_metadata = canonicalExact;
+    else if (captureBackend !== undefined) metadata.capture_metadata = null;
+    if (metadata.screenshot_error) {
+      const { capture_geometry, sck_sample, ...failure } = metadata.screenshot_error;
+      metadata.screenshot_error = { ...failure, ...exactCaptureDiagnostics({capture_geometry,sck_sample}), ...(selectionFailure ? {capture_selection:selectionFailure} : {}) };
+    }
     out.observation = metadata;
     if (screenshot?.b64) out.observation.screenshot = {
       path: save(screenshot, body.call_id), width: screenshot.width, height: screenshot.height,
       scale: screenshot.scale, mime: screenshot.mime || 'image/png',
+      ...(observationProof || nestedExact ? { capture_metadata: observationProof || nestedExact } : {}),
     };
   }
   if (body.screenshot?.b64) {
@@ -366,6 +423,7 @@ export function interpretExecute(data, { save = saveScreenshot } = {}) {
       path: save(s, body.call_id),
       width: s.width, height: s.height, scale: s.scale, mime: s.mime || 'image/png',
       ...(s.app ? { app: s.app } : {}),
+      ...(sceneProof ? { capture_metadata: sceneProof } : {}),
     };
   }
   if (!out.ok) out.agent_instruction = GUIDANCE[body.error?.code] || GUIDANCE[status] || GUIDANCE.error;

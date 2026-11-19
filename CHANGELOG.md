@@ -1,5 +1,20 @@
 # Changelog
 
+## [0.1.6] - 2026-11-19
+
+Paired with OpenMax Computer Use 0.1.10.
+
+- Add owner-approved asynchronous read-only directory requests, status and cancellation. Remote callers cannot select paths, approve requests or request new write rights.
+- Accept only `background_preferred`; callers using `background_only` or `foreground_allowed` must migrate. Foreground steps require an explicit agent plan; no automatic fallback or replay.
+- Add explicit effect-feedback provenance checks, history effect filtering and mechanism summaries; improve application attribution for semantic actions. Effect conclusions are agent attestations, not server semantic verification.
+- Add CLI timing and workflow summaries. Invocation gaps are not model-thinking measurements.
+- Add explicit capture backend, strict read-only accessibility, keyboard and foreground-owner diagnostic contracts; validate and sanitize their results.
+- Match explicit page/line/pixel scrolling, normalized scrollbar positioning and foreground paste to advertised desktop capabilities.
+- Improve structured conflict, locked-screen, delivery and cleanup reporting.
+
+Directory authorization has scoped live acceptance. Human-input coexistence is partial; system-panel wheel scrolling, capture and Save/keyboard gaps remain. Lock-state reporting does not enable locked-session operation, unlock or wake. Publishing does not install, restart or Resume controls.
+
+
 ## [0.1.5] - 2026-11-17
 
 - Add authenticated cached updater diagnostics endpoint and CLI, negotiated via

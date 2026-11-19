@@ -7,17 +7,24 @@
  *   computer.js devices                          paired Macs, online / last seen
  *   computer.js health                           gateway liveness only; no screenshot/input
  *   computer.js diagnostics [--device ID]        cached read-only updater diagnostics; no update check
- *   computer.js history [--device ID] [--app BUNDLE] [--action KIND] [--status STATUS] [--limit 20] [--call ID]
+ *   computer.js history [--device ID] [--app BUNDLE] [--action KIND] [--effect VERDICT] [--status STATUS] [--limit 20] [--call ID]
+ *   computer.js history-feedback '<json>' [--device ID] explicit verdict linked to fresh bound observation
  *   computer.js screenshot [--device ID] [--app BUNDLE]
  *   computer.js act '<json>' [--device ID] [--app BUNDLE] [--no-screenshot] [--allow-foreground]
  *        <json> = [actions...]  or  {"actions":[...], "target_app"?, "task_hint"?, "screenshot_after"?}
  *   computer.js capabilities [--device ID]       negotiated action/transport capabilities
  *   computer.js apps [--device ID]               running apps + granted flag
  *   computer.js files roots [--device ID]         locally authorized file roots
+ *   computer.js files request-root --reason TEXT --request-id UUID [--device ID]
+ *   computer.js files request-status UUID [--device ID]
+ *   computer.js files request-cancel UUID [--device ID]
  *   computer.js files list [PATH] --root ID [--device ID]
  *   computer.js files pull PATH --root ID --output PATH [--device ID]
  *   computer.js files push SOURCE --root ID --path RELATIVE_PATH [--device ID]
  *   computer.js unpair <device_id>
+ *
+ *   --timing [--timing-workflow UUID]             add safe CLI phase measurements
+ *   timing-summary                                summarize timing-only NDJSON on stdin
  *
  * Output is JSON on stdout. Screenshots are saved to a private temp file
  * (0600) and only the path + size are printed; base64 never reaches stdout.
@@ -29,10 +36,15 @@ import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { dataDir } from '../src/lib/config.js';
 import { buildBatchParams, interpretExecute } from '../src/lib/actions.js';
-import { foregroundActions } from '../src/lib/diagnostics.js';
 import { pullFile } from './file-pull.js';
 import { pushFile } from './file-push.js';
-import { validateHistoryQuery } from '../src/lib/history.js';
+import { validateHistoryQuery, validateEffectFeedback } from '../src/lib/history.js';
+import { CliTiming, timingOptions, readTimingSummary } from './cli-timing.js';
+import { validateFileRequest } from '../src/lib/file-transfer.js';
+
+let activeTiming = null;
+const measured = (phase, fn) => activeTiming ? activeTiming.measure(phase, fn) : fn();
+const measuredAsync = (phase, fn) => activeTiming ? activeTiming.measureAsync(phase, fn) : fn();
 
 export const CALL_TIMEOUT_MS = 120_000;
 // The service gives up on the device at 120s; wait slightly longer so its
@@ -57,46 +69,62 @@ function token() {
 async function call(method, route, body) {
   let res;
   try {
-    res = await fetch(agentBase() + route, {
-      method,
-      headers: { 'Content-Type': 'application/json', 'X-Computer-Remote-Token': token() },
-      body: body === undefined ? undefined : JSON.stringify(body),
-      signal: AbortSignal.timeout(HTTP_TIMEOUT_MS),
-    });
+    const request = measured('request_prepare', () => ({
+      url: agentBase() + route, options: { method,
+        headers: { 'Content-Type': 'application/json', 'X-Computer-Remote-Token': token() },
+        body: body === undefined ? undefined : JSON.stringify(body),
+        signal: AbortSignal.timeout(HTTP_TIMEOUT_MS) },
+    }));
+    if (activeTiming) activeTiming.requests++;
+    res = await measuredAsync('http_to_headers', () => fetch(request.url, request.options));
   } catch (err) {
     if (err.code) throw err;
     const msg = err.name === 'TimeoutError' ? `no answer within ${HTTP_TIMEOUT_MS / 1000}s` : `service unreachable (${err.cause?.code || err.message})`;
     throw Object.assign(new Error(msg), { code: 'service_unavailable' });
   }
-  const data = await res.json().catch(() => ({}));
+  const data = await measuredAsync('response_decode', () => res.json().catch(() => ({})));
   if (!res.ok) throw Object.assign(new Error(data.message || data.error || `HTTP ${res.status}`), { status: res.status, code: data.error });
   return data;
 }
 
 async function execute(device, action, params) {
   const data = await call('POST', '/v1/execute', { device, action, params });
-  return { device_id: data.device_id, ...interpretExecute(data) };
+  return measured('result_processing', () => ({ device_id: data.device_id, ...interpretExecute(data, { captureBackend: params?.actions?.filter(a => a.type === 'observe_window').at(-1)?.capture_backend, foregroundOwner: params?.actions?.length === 1 && params.actions[0].type === 'get_foreground_owner', keyboardDiagnostics: params?.actions?.filter(a => a.type === 'observe_window').at(-1)?.keyboard_diagnostics === true, strictAx: {bindRequested:params?.actions?.filter(a=>a.type==='get_window').at(-1)?.ax_read_only===true,observeRequested:params?.actions?.filter(a=>a.type==='observe_window').at(-1)?.ax_read_only===true} }) }));
 }
 
 export function parseArgs(argv) {
   const opts = { _: [] };
+  const seen = new Set();
+  let duplicate = false, missing = false;
   for (let i = 0; i < argv.length; i++) {
     const a = argv[i];
+    if (a.startsWith('-')) {
+      const key = a === '-d' ? '--device' : a;
+      if (seen.has(key)) duplicate = true;
+      seen.add(key);
+      if (['--device', '--reason', '--request-id', '--timing-workflow'].includes(key) && (argv[i + 1] === undefined || argv[i + 1].startsWith('--') || argv[i + 1] === '-d')) missing = true;
+    }
     if (a === '--device' || a === '-d') opts.device = argv[++i];
     else if (a === '--app') opts.app = argv[++i];
     else if (a === '--name') opts.name = argv[++i];
     else if (a === '--root') opts.root = argv[++i];
     else if (a === '--output') opts.output = argv[++i];
     else if (a === '--path') opts.path = argv[++i];
+    else if (a === '--reason') opts.reason = argv[++i];
+    else if (a === '--request-id') opts.requestId = argv[++i];
     else if (a === '--action') opts.action = argv[++i];
+    else if (a === '--effect') opts.effect = argv[++i] ?? '';
     else if (a === '--status') opts.status = argv[++i];
     else if (a === '--limit') opts.limit = argv[++i];
     else if (a === '--call') opts.callId = argv[++i];
     else if (a === '--hint') opts.hint = argv[++i];
+    else if (a === '--timing') opts.timing = true;
+    else if (a === '--timing-workflow') { opts.timingWorkflow = argv[++i] ?? ''; }
     else if (a === '--no-screenshot') opts.noShot = true;
     else if (a === '--allow-foreground') opts.allowForeground = true;
     else opts._.push(a);
   }
+  if (opts._[0] === 'files' && ['request-root', 'request-status', 'request-cancel'].includes(opts._[1]) && (duplicate || missing)) throw Object.assign(new Error(duplicate ? 'Duplicate directory request option' : 'Directory request option requires a value'), { code: 'invalid_file_request' });
   return opts;
 }
 
@@ -110,20 +138,27 @@ export function actParams(raw, opts) {
   if (opts.noShot) p.screenshot_after = false;
   // Prefer exact-window background actions. Foreground is an agent-selected
   // next step under preferred mode, not a hidden CLI/gateway replay.
-  // --allow-foreground retains the legacy explicit foreground-only policy.
-  if (p.interaction_policy === undefined) p.interaction_policy = opts.allowForeground ? 'foreground_allowed' : 'background_preferred';
+  // The legacy flag is a no-op: foreground delivery is explicit per action.
+  if (p.interaction_policy === undefined) p.interaction_policy = 'background_preferred';
   const params = buildBatchParams(p);
-  if (params.interaction_policy === 'background_only' && foregroundActions(params.actions)) {
-    throw Object.assign(new Error('Foreground actions are not allowed in a background-only call; bind and observe the target window instead.'), {
-      status: 409, code: 'foreground_disallowed',
-      recovery: { scope: 'read_only', disposition: 'use_background_window', automatic_replay_allowed: false,
-        task_continuation_allowed: false, foreground_activation_required: false },
-    });
-  }
   return { device: opts.device || p.device, params };
 }
 
+export function rootRequestParams(opts) {
+  const op = { 'request-root': 'request_root', 'request-status': 'request_status', 'request-cancel': 'request_cancel' }[opts._[1]];
+  if (!op) return null;
+  const initial = op === 'request_root';
+  const allowed = initial ? ['_', 'device', 'reason', 'requestId'] : ['_', 'device'];
+  if (Object.keys(opts).some(key => !allowed.includes(key)) || opts._.length !== (initial ? 2 : 3)) throw Object.assign(new Error('Use files request-root --reason TEXT --request-id UUID, request-status UUID, or request-cancel UUID; optional --device'), { code: 'invalid_file_request' });
+  if (opts.device !== undefined && (typeof opts.device !== 'string' || !opts.device || opts.device.length > 128)) throw Object.assign(new Error('Invalid device'), { code: 'invalid_file_request' });
+  return validateFileRequest({ op, request_id: initial ? opts.requestId : opts._[2], ...(initial ? { reason: opts.reason } : {}) });
+}
+
 const COMMANDS = {
+  'timing-summary': async o => {
+    if (Object.keys(o).some(k => k !== '_') || o._.length !== 1) throw Object.assign(new Error('timing-summary reads timing-only NDJSON from stdin and accepts no flags'), { code: 'invalid_timing_metadata' });
+    return readTimingSummary(process.stdin);
+  },
   'pair-code': async (o) => {
     const r = await call('POST', '/v1/pair-code', { name: o.name });
     return { ...r, instructions: 'In the Coco Computer Use menu: Server URL = the public base (e.g. https://zylos101.coco.site/computer-remote), code = above, then "Pair this Mac".' };
@@ -138,9 +173,16 @@ const COMMANDS = {
   },
   history: async o => {
     const search = new URLSearchParams();
-    for (const [key, value] of Object.entries({ device: o.device, app: o.app, action: o.action, status: o.status, limit: o.limit, call_id: o.callId })) if (value !== undefined) search.set(key,value);
+    for (const [key, value] of Object.entries({ device: o.device, app: o.app, action: o.action, status: o.status, effect:o.effect, limit: o.limit, call_id: o.callId })) if (value !== undefined) search.set(key,value);
     validateHistoryQuery(search);
     return call('GET', `/v1/history?${search}`);
+  },
+  'history-feedback': async o => {
+    if (o._.length !== 2 || Object.keys(o).some(k=>!['_','device'].includes(k))) throw Object.assign(new Error('history-feedback needs one JSON object and optional --device'),{code:'invalid_effect_feedback'});
+    let body;
+    try { body=JSON.parse(o._[1]); } catch { throw Object.assign(new Error('Invalid effect feedback JSON'),{code:'invalid_effect_feedback'}); }
+    if (o.device !== undefined) body={...body,device:o.device};
+    return call('POST','/v1/history/feedback',validateEffectFeedback(body));
   },
   screenshot: async (o) => {
     const params = { actions: [{ type: 'screenshot' }], screenshot_after: false };
@@ -162,10 +204,20 @@ const COMMANDS = {
   files: async (o) => {
     const request = async params => {
       const data = await call('POST', '/v1/files', { device: o.device, ...params });
-      if (data.status_code !== 200 || data.body?.status !== 'ok') throw Object.assign(new Error(data.body?.error?.message || 'File request failed'), { code: data.body?.error?.code || 'file_request_failed', status: data.status_code });
+      if (data.status_code !== 200 || data.body?.status !== 'ok') throw Object.assign(new Error(data.body?.error?.message || 'File request failed'), { code: data.body?.error?.code || 'file_request_failed', status: data.status_code,
+        ...(Number.isSafeInteger(data.body?.error?.retry_after_ms) && data.body.error.retry_after_ms >= 0 && data.body.error.retry_after_ms <= 24 * 60 * 60_000 ? { retryAfterMs: data.body.error.retry_after_ms } : {}) });
       return data.body;
     };
     const op = o._[1];
+    const approval = rootRequestParams(o);
+    if (approval) {
+      try { return await request(approval); }
+      catch (error) {
+        error.recovery = { request_id: approval.request_id, next_step: 'request_status', automatic_replay_allowed: false,
+          ...(Number.isSafeInteger(error.retryAfterMs) ? { retry_after_ms: error.retryAfterMs } : {}) };
+        throw error;
+      }
+    }
     if (op === 'roots') return request({ op });
     if (!o.root) throw new Error('files list/pull/push requires --root ID');
     if (op === 'list') return request({ op, root_id: o.root, relative_path: o._[2] || '' });
@@ -192,13 +244,27 @@ function usage() {
 }
 
 async function main() {
-  const opts = parseArgs(process.argv.slice(2));
+  const timer = new CliTiming();
+  let opts;
+  try { opts = timer.measure('argument_parse', () => parseArgs(process.argv.slice(2))); }
+  catch (error) { console.error(JSON.stringify({ error: error.message, code: error.code || 'invalid_file_request' })); process.exitCode = 1; return; }
   const cmd = opts._[0];
   if (!cmd || ['help', '--help', '-h'].includes(cmd)) { usage(); return; }
-  const handler = COMMANDS[cmd];
-  if (!handler) { console.error(JSON.stringify({ error: `unknown command: ${cmd}` })); process.exitCode = 1; return; }
+  let timing = { enabled: false, workflow: null };
   try {
+    if (cmd === 'timing-summary' && Object.keys(opts).some(k => k !== '_')) throw Object.assign(new Error('timing-summary accepts no flags'), { code: 'invalid_timing_metadata' });
+    timing = timingOptions(opts);
+    activeTiming = timing.enabled ? timer : null;
+    // Measurement flags are CLI-local and never reach API query validation.
+    delete opts.timing; delete opts.timingWorkflow;
+    const handler = COMMANDS[cmd];
+    if (!handler) throw new Error(`unknown command: ${cmd}`);
     const result = await handler(opts);
+    const outcome = result.ok === false ? 'device_error' : 'success';
+    if (timing.enabled) {
+      timer.measure('serialization_preflight', () => JSON.stringify(result, null, 2));
+      result.cli_timing = timer.record(cmd, timing.workflow, outcome, result.call_id);
+    }
     console.log(JSON.stringify(result, null, 2));
     // Let stdout drain naturally: immediate exit can truncate large piped observations.
     process.exitCode = result.ok === false ? 2 : 0;
@@ -207,9 +273,13 @@ async function main() {
     if (err.status) payload.status = err.status;
     if (err.code) payload.code = err.code;
     if (err.recovery) payload.recovery = err.recovery;
+    if (timing.enabled) {
+      timer.measure('serialization_preflight', () => JSON.stringify(payload));
+      payload.cli_timing = timer.record(cmd, timing.workflow, 'transport_or_usage_error');
+    }
     console.error(JSON.stringify(payload));
     process.exitCode = 1;
-  }
+  } finally { activeTiming = null; }
 }
 
 if (process.argv[1] && fileURLToPath(import.meta.url) === fs.realpathSync(process.argv[1])) {

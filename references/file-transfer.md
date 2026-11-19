@@ -1,5 +1,37 @@
 # Authorized file pull and push
 
+## Requesting a directory from the owner
+
+When the live client advertises `file_root_request_v1` as well as
+`file_transfer_v1`, the agent may request read access. The owner chooses the
+directory in a local Mac prompt; the request never supplies a host path or write
+permission. Existing local grants and all transfer rules below remain unchanged.
+
+```bash
+node "$C" files request-root --request-id UUID --reason "Read this month's reimbursement invoices" --device DEVICE_ID
+node "$C" files request-status UUID --device DEVICE_ID
+node "$C" files request-cancel UUID --device DEVICE_ID
+```
+
+Generate one UUID for the intended request before sending it and retain it.
+`request-root` returns immediately with `state:pending`, an expiry and a suggested
+status-query interval. It does not wait, poll, retry or grant access. Status is
+`approved`, `denied`, `cancelled`, `expired` or `failed` when terminal. Approval
+returns an opaque `root` descriptor usable by `files list`/`pull`, never the
+directory's native path. A pre-existing write grant can retain its existing
+permissions; requesting read access never upgrades it.
+
+After a lost acknowledgement, inspect `request-status` using the same UUID;
+never generate a new ID to force a second popup. Respect rate limits, the owner's
+denial and `poll_after_ms`; do not repeatedly prompt or run a background polling
+loop. Reasons must be nonempty trimmed text of at most 300 characters without
+control or bidirectional formatting characters. Status and cancellation accept
+only the request UUID and optional device selection. Pause, Stop, disconnect,
+session end or re-pairing invalidates pending approval. Do not automate the local
+authorization prompt or directory picker, auto-Resume, or bypass missing grants.
+
+## Using existing granted directories
+
 Use this only when the connected client advertises `file_transfer_v1`. The
 owner first allows directories in the local client settings. The agent can
 then list and read within those directories without a per-file picker. A

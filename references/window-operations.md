@@ -12,9 +12,15 @@ preparation can make app controls/capture/receiver readiness available. Restore
 the original foreground when the user has not changed their choice, observe the
 target afresh in background and plan a NEW background action. Direct foreground
 completion is the next option if this preparation cannot make background usable.
-The gateway does not replay or escalate. `background_only` remains a strict no-activation opt-out; unqualified
-native finite button delivery is refused under that policy. Preferred policy
-requires `background_preferred_policy_v1` before any batch dispatch.
+The gateway does not replay or escalate. Owner operation policy (Leslie,
+2026-11-19) selects only `background_preferred`; do not use `background_only`
+or `foreground_allowed` for this owner's ordinary UI work. Explicit foreground
+preparation/completion is available within the preferred policy after fresh
+observation and known prior delivery. The legacy strict API still exists and
+would refuse unqualified native finite-button delivery, but it is not the active
+agent strategy. Preferred policy requires `background_preferred_policy_v1`
+before any batch dispatch. Grants, Pause/Stop, identity/conflict checks and
+uncertain-action barriers are unchanged.
 
 Target foreground input with `target_app`; activate via an explicit `focus_app`
 only when needed, then observe before using desktop coordinates. Same-app and
@@ -29,7 +35,7 @@ For an explicitly selected foreground key, use a fresh bound `act_window` action
 This requires `foreground_window_key_v1`, an already-front exact receiver,
 and a fresh unused observation. It never activates an app or falls back from
 another attempted route. The default/`auto` press route remains background.
-`background_only` refuses the explicit foreground mode before dispatch.
+Removed policy values are rejected before dispatch; use only `background_preferred`.
 Verify the app's effect separately after its matched key-release receipt.
 
 `task_continuation` is authoritative: `waiting_for_authorization` /
@@ -178,7 +184,7 @@ its ID does not prove that dynamic content stayed unchanged.
 
 AX preparation and post-action assurance run in the protected process/scene
 scope. A read-only miss may choose a later route; an attempted action is terminal.
-No generic route silently retries an input through foreground/HID. Under preferred policy an agent may explicitly choose a foreground route after a fresh observation and known prior effects. Under background_only no foreground route is permitted.
+No generic route silently retries an input through foreground/HID. Under preferred policy an agent may explicitly choose a foreground route after a fresh observation and known prior effects. Honor any explicit task constraint that forbids activation.
 
 ## Capability negotiation
 
@@ -264,3 +270,30 @@ setup. A gap after observation can include image processing, transport, model
 reasoning, commentary and scheduling; do not attribute all of it to the client,
 network or model without instrumentation. Do not sum overlapping inclusive phases
 or describe one run as an absolute minimum.
+
+## Explicit exact-window capture backend
+
+A client advertising `exact_window_capture_backend_v1` accepts an optional `capture_backend` on `observe_window`, with only `screencapture_cli` and `screencapturekit`. Omission keeps automatic routing. Explicit selection makes one exact-bound-window capture attempt with no fallback or observation retry. Live capability admission is repeated at dispatch; old or reconnected helpers cannot silently ignore the selection. The CLI validates bounded requested/actual selection metadata before saving a raster, and retains matching canonical and screenshot metadata. No backend proves app content freshness or clears an older unknown action/cleanup outcome. Bind and observe afresh for every step; never promote a foreign provider window into input or capture authority.
+
+Capture failures can retain bounded native `capture_geometry` (expected frame and raster dimensions/scale) and `sck_sample` (sample validity/readiness, capped counts and fixed known-field/type/status classifications). Both CLI error and automatic attempt metadata are sanitized before output or image saving. These diagnostics contain no attachment dictionary, arbitrary key or raw image; they do not grant a visual token, prove freshness, or relax exact geometry. SCK ScreenshotManager samples without the required actual same-sample metadata remain unsupported.
+
+## Strict AX diagnostic comparison
+
+When `strict_ax_observation_v1` is advertised, bind with
+`get_window {bundle_id,pid,window_id,ax_read_only:true}`, then observe that handle
+with `observe_window {handle,ax_read_only:true}`. The strict mode skips AX provider
+opt-in writes and preparation waits, and persists on the handle if the observation
+later omits the flag. It can be combined with `keyboard_diagnostics:true` when that
+separate capability is available. Ordinary observation behavior is unchanged.
+
+Strict results have `diagnostic_only:true` and `input_authority:false`. They may
+include an image, but never an actionable observation token or permission to call
+`act_window`. Missing capability/acknowledgment fails closed. A successful strict
+read remains a comparison sample; it never clears old uncertain input or cleanup,
+provides effect-feedback provenance, or authorizes replay.
+
+This mode guarantees no AX provider opt-in writes, no activation and no input
+authority. Existing semantic-window/snapshot/capture timeouts may still trigger a
+graceful helper restart and tail revocation. Do not treat a timeout as continuity
+or cleanup proof, clear a resource barrier, or replay input. Verify helper/control
+scope before using a subsequent comparison; cancellation isolation is unchanged.
