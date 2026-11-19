@@ -102,7 +102,7 @@ The gateway never retries an uncertain action or chooses foreground on your beha
 Preferred calls require the connected client's `background_preferred_policy_v1`
 capability; an older client is refused before dispatch, including after reconnect.
 
-Owner operation policy (Leslie, 2026-11-19): use only
+Interaction policy: use only
 `interaction_policy:"background_preferred"` for ordinary UI work. Do not select
 `background_only`, inject `require_no_activation`, or choose a separate
 `foreground_allowed` policy. Prefer background AX/element operations; after a
