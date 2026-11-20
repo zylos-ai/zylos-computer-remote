@@ -52,7 +52,7 @@ old clients are refused before dispatch. The gateway never retries uncertain
 writes. See `SKILL.md` for target identity, foreground-resource yield, recovery,
 incident reporting and actual-effect verification rules.
 
-This gateway version **0.1.6** pairs with desktop **0.1.10**; both also support the existing
+This gateway version **0.1.7** pairs with desktop **0.1.11**; both also support the existing
 `updater_diagnostics_v1` capability. Existing action contracts introduced in
 0.1.3/0.1.7 retain their advertised capability requirements.
 `background_preferred_policy_v1` is required for preferred calls; protocol support
@@ -61,6 +61,13 @@ to a patched version for
 [GHSA-58qx-3vcg-4xpx](https://github.com/advisories/GHSA-58qx-3vcg-4xpx).
 OS privacy/Keychain grants stay owner-local, and user Pause/Stop is never
 automatically resumed.
+
+An explicit `launch_app` request may set `new_instance:true` to request an independent
+inactive app instance. It requires `inactive_new_instance_launch_v1`, `activate:false`
+and ordinary app authorization. Omission or `false` preserves the existing behavior.
+Unsupported clients refuse the entire batch before dispatch; there is no attach or
+foreground fallback. Terminal control additionally requires the desktop's local
+terminal switch and per-app consent. The gateway cannot enable that switch.
 
 Issue #4 improvements add correlated client/gateway phase timings, explicit
 capability-negotiated authorization waits and authorized no-overwrite file push.

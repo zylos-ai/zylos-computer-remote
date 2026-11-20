@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.7] - 2026-11-20
+
+Paired with OpenMax Computer Use 0.1.11.
+
+- Add explicit `launch_app` with `new_instance:true`, negotiated through `inactive_new_instance_launch_v1`. Existing launch defaults remain unchanged.
+- Reject malformed options and unsupported clients before dispatch, including capability loss on reconnect and batches with an earlier mutation prefix. Never substitute attachment to an existing instance or foreground fallback.
+- Retain ordinary app authorization, Pause/Stop and uncertain-input barriers. This gateway cannot enable the desktop's local terminal-control switch.
+
 ## [0.1.6] - 2026-11-19
 
 Paired with OpenMax Computer Use 0.1.10.

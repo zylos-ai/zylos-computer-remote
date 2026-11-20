@@ -1,7 +1,7 @@
 # Window operation reference
 
-This reference describes the negotiated routing contract used by gateway 0.1.6
-and desktop 0.1.10. Check the actual connected client capabilities before dispatch; this document does not assert live effect
+This reference describes the negotiated routing contract used by gateway 0.1.7
+and desktop 0.1.11. Check the actual connected client capabilities before dispatch; this document does not assert live effect
 acceptance, and an older client may not implement these routes.
 
 ## Route policy and task continuity
@@ -121,12 +121,19 @@ must use the values returned by earlier calls.
 | `get_window` | Exactly one of `bundle_id` or `app_handle`; optional `pid`, `window_id` for explicit selection |
 | `observe_window` | `handle` |
 | `act_window` | `handle`, `observation_id`, `action` |
-| `launch_app` | `bundle_id`, `activate:false` only; no implicit foreground activation |
+| `launch_app` | `bundle_id`, `activate:false`, optional `new_instance:true`; no implicit foreground activation |
 
 Read `window_handle.handle` after a successful bind and `observation` after a
 successful observation. Select an exact returned candidate if discovery is
 ambiguous; do not substitute an old PID/window ID. Bindings depend on the session,
 process birth, window identity and current app authorization.
+
+`new_instance:true` requires `inactive_new_instance_launch_v1` in addition to
+`inactive_launch_v1`. Omission or `false` preserves the existing launch behavior.
+An unsupported client refuses before any batch prefix is dispatched. A new
+instance does not clear old-resource cleanup or input restrictions; bind and
+observe the returned process afresh. No automatic retry or attachment fallback
+is authorized by this option.
 
 An observation combines screenshot and AX data with bounded, non-atomic
 consistency. A screenshot failure can leave useful AX content but no visual
