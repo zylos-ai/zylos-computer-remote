@@ -9,7 +9,6 @@ export const SCROLL_TRANSPORTS = Object.freeze(['private_pid', 'public_pid']);
 export const STRICT_AX_OBSERVATION_CAPABILITY = 'strict_ax_observation_v1';
 export const KEYBOARD_DIAGNOSTICS_CAPABILITY = 'exact_window_keyboard_diagnostics_v1';
 export const CAPTURE_BACKEND_CAPABILITY = 'exact_window_capture_backend_v1';
-export const NEW_INSTANCE_LAUNCH_CAPABILITY = 'inactive_new_instance_launch_v1';
 export const CAPTURE_BACKENDS = Object.freeze(['screencapture_cli', 'screencapturekit']);
 export const DEVICE_CAPABILITY_ENFORCEMENT = 'device_capability_enforcement_v1';
 export const WINDOW_ACTION_SCHEMA = Object.freeze({
@@ -61,10 +60,9 @@ export function normalizeWindowAction(a) {
       return {type:a.type};
     case 'get_app':
     case 'launch_app':
-      fields(a, a.type === 'launch_app' ? ['type', 'bundle_id', 'activate', 'new_instance'] : ['type', 'bundle_id']);
+      fields(a, a.type === 'launch_app' ? ['type', 'bundle_id', 'activate'] : ['type', 'bundle_id']);
       if (a.type === 'launch_app' && a.activate !== false) throw bad('launch_app requires activate:false');
-      if (a.type === 'launch_app' && a.new_instance !== undefined && typeof a.new_instance !== 'boolean') throw bad('new_instance must be a boolean');
-      return { type: a.type, bundle_id: token(a.bundle_id, 'bundle_id'), ...(a.type === 'launch_app' ? { activate: false, ...(a.new_instance === true ? { new_instance: true } : {}) } : {}) };
+      return { type: a.type, bundle_id: token(a.bundle_id, 'bundle_id'), ...(a.type === 'launch_app' ? { activate: false } : {}) };
     case 'get_window':
       fields(a, ['type', 'bundle_id', 'app_handle', 'pid', 'window_id', 'ax_read_only']);
       if (a.ax_read_only !== undefined && a.ax_read_only !== true) throw bad('ax_read_only must be true when supplied');
@@ -168,10 +166,7 @@ export function requiredWindowCapabilities(actions) {
       if (a.capture_backend !== undefined) required.add(CAPTURE_BACKEND_CAPABILITY);
       if (a.keyboard_diagnostics === true) required.add(KEYBOARD_DIAGNOSTICS_CAPABILITY);
     }
-    else if (a.type === 'launch_app') {
-      required.add('inactive_launch_v1');
-      if (a.new_instance === true) required.add(NEW_INSTANCE_LAUNCH_CAPABILITY);
-    }
+    else if (a.type === 'launch_app') required.add('inactive_launch_v1');
     else {
       required.add('app_window_handles_v1');
       required.add('window_observation_v1');
