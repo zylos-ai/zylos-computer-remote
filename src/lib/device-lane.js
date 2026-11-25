@@ -87,7 +87,7 @@ function withinSkew(ts, now, skewMs) {
   return Number.isInteger(ts) && Math.abs(now - ts * 1000) <= skewMs;
 }
 
-export function createDeviceLane({ cfg, store, codes, limiter, hub, log, enrollment, enrollmentLimiter, now = Date.now }) {
+export function createDeviceLane({ cfg, store, codes, limiter, hub, log, enrollment, now = Date.now }) {
   const server = http.createServer(async (req, res) => {
     const p = pathOf(req);
     try {
@@ -132,17 +132,11 @@ export function createDeviceLane({ cfg, store, codes, limiter, hub, log, enrollm
   }
 
   async function workspacePair(req, res, receiptOnly) {
-    const ip = clientIP(req);
-    const t = now();
-    if (!enrollmentLimiter.allow(ip, t)) return sendJSON(res, 429, { error: 'rate_limited' });
     const body = await readJSON(req, 4096);
-    try {
-      const result = receiptOnly ? enrollment.receipt(body) : enrollment.redeem(body);
-      return sendJSON(res, 200, result);
-    } catch (err) {
-      if (err.status === 401) enrollmentLimiter.fail(ip, t);
-      throw err;
-    }
+    // Workspace uses a 256-bit ticket and bound device proof. Failure quotas
+    // for short manual codes would let unrelated callers block valid grants.
+    const result = receiptOnly ? enrollment.receipt(body) : enrollment.redeem(body);
+    return sendJSON(res, 200, result);
   }
 
   async function unpair(req, res) {
@@ -153,7 +147,7 @@ export function createDeviceLane({ cfg, store, codes, limiter, hub, log, enrollm
         || !verifyDeviceSignature(Buffer.from(d.public_key, 'base64'), unpairMessage(body.device_id, body.ts), body.sig)) {
       return sendJSON(res, 401, { error: 'unauthorized' });
     }
-    store.remove(d.device_id);
+    store.remove(d.device_id, t);
     hub.kick(d.device_id, CLOSE_UNPAIRED, 'unpaired');
     log.info(`unpair: device ${d.device_id} unpaired itself`);
     return sendJSON(res, 200, { ok: true });

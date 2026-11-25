@@ -31,7 +31,10 @@ The authenticated loopback Agent lane issues a five-minute ticket with
 `POST /v1/workspace-enrollment` for a connection UUID, prepare request UUID,
 device name, and canonical base64 P-256 SPKI public key. An equivalent repeated
 prepare returns the same live ticket. Tickets stay in memory. Expiry, discard,
-or restart requires a new connection UUID for a pending grant.
+or restart requires a new connection UUID for a pending grant. Remote retires
+expired tickets and retains their records as fences against delayed prepares
+for 24 hours. The Agent rechecks the current Workspace operation before
+requesting a ticket.
 
 The desktop redeems the ticket through `POST /device/v1/workspace-pair`. It signs the
 following UTF-8 fields joined by LF, with no trailing LF: the constant
@@ -47,8 +50,9 @@ The Agent reads enrollment status with `GET /v1/workspace-enrollment` and the
 connection/request IDs. A paired device is online while it has an authenticated
 socket. `POST /v1/workspace-enrollment/discard` invalidates an exact pending prepare.
 `POST /v1/workspace-enrollment/revoke` removes the bound device, closes its socket
-and persists revocation even if prepare has yet to arrive. The manual pairing code
-endpoint remains available.
+and retains the revocation fence for 24 hours, even if prepare has yet to
+arrive. Workspace enrollment rejects invalid tickets independently of other
+grants. Manual pairing codes keep their separate failure limits.
 
 ## Usage and tests
 

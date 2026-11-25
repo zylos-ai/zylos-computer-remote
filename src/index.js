@@ -47,12 +47,21 @@ async function main() {
   const codes = new PairingCodes(cfg.pairingTtlMs);
   const limitOptions = { perKey: cfg.pairFailMaxPerIp, global: cfg.pairFailMaxGlobal, windowMs: cfg.pairFailWindowMs };
   const limiter = new FailLimiter(limitOptions);
-  const enrollmentLimiter = new FailLimiter(limitOptions);
   const hub = new Hub(cfg, log);
   const token = loadOrCreateToken(cfg.dataDir);
 
   const enrollment = new WorkspaceEnrollment(store, hub);
-  const device = createDeviceLane({ cfg, store, codes, limiter, hub, log, enrollment, enrollmentLimiter });
+  const pruneEnrollment = () => {
+    try {
+      enrollment.prune();
+    } catch (error) {
+      log.error(`enrollment maintenance failed: ${error.message}`);
+    }
+  };
+  pruneEnrollment();
+  const enrollmentMaintenance = setInterval(pruneEnrollment, 60_000);
+  enrollmentMaintenance.unref();
+  const device = createDeviceLane({ cfg, store, codes, limiter, hub, log, enrollment });
   const history = new OperationHistory(cfg.dataDir);
   if (history.error) log.error(`history disabled: ${history.error}`);
   const historyMaintenance = setInterval(() => history.prune(), 60 * 60_000);

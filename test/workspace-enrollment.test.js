@@ -49,6 +49,8 @@ test('Workspace grant enrolls exactly one device and revokes its live session', 
   const ticket = issued.json.ticket;
   const exchange = service.deviceURL + '/device/v1/workspace-pair';
   assert.equal((await postJSON(exchange, redemption(foreign, request, ticket))).status, 401);
+  const otherKey = { ...request, public_key: foreign.publicKeyB64() };
+  assert.equal((await postJSON(exchange, redemption(foreign, otherKey, ticket))).status, 401);
   assert.equal((await postJSON(exchange, redemption(device, { ...request, request_id: crypto.randomUUID() }, ticket))).status, 401);
   assert.equal((await postJSON(exchange + '/receipt', redemption(device, request, ticket))).status, 401);
   const accepted = await postJSON(exchange, redemption(device, request, ticket));
@@ -99,4 +101,43 @@ test('expiry, restart and a revoke before preparation cannot reissue a pending g
   assert.deepEqual(enrollment.revoke({ ...late, request_id: crypto.randomUUID() }), { revoked: true });
   assert.throws(() => enrollment.issue(late), { status: 410 });
   assert.throws(() => new WorkspaceEnrollment(new DeviceStore(directory), hub).issue(late), { status: 410 });
+});
+
+test('maintenance expires receipts and retires old enrollment fences without removing paired devices', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-workspace-enroll-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const hub = { live: () => null, kick: () => assert.fail('no live device should be kicked') };
+  const store = new DeviceStore(directory);
+  let now = Date.now();
+  const enrollment = new WorkspaceEnrollment(store, hub, () => now);
+  const mac = new SimDevice({ baseURL: 'http://127.0.0.1' });
+  const paired = requestFor(mac);
+  const revoked = requestFor(mac);
+  const pending = requestFor(mac);
+  const legacy = requestFor(mac);
+  const { ticket } = enrollment.issue(paired);
+  const proof = redemption(mac, paired, ticket);
+  const device = enrollment.redeem(proof);
+  assert.deepEqual(enrollment.receipt(proof), device);
+  enrollment.issue(pending);
+  enrollment.revoke(revoked);
+  store.setWorkspaceEnrollment(legacy.connection_id, { state: 'revoked', request_id: legacy.request_id });
+
+  now += 5 * 60_000;
+  enrollment.prune();
+  assert.throws(() => enrollment.receipt(proof), { status: 401 });
+  assert.throws(() => enrollment.issue(pending), { status: 410 });
+  assert.throws(() => enrollment.issue(revoked), { status: 410 });
+  const reloaded = new DeviceStore(directory);
+  assert.equal(reloaded.workspaceEnrollment(pending.connection_id).state, 'expired');
+  assert.equal(reloaded.workspaceEnrollment(legacy.connection_id).state, 'revoked');
+
+  now += 24 * 60 * 60_000;
+  new WorkspaceEnrollment(reloaded, hub, () => now).prune();
+  const cleaned = new DeviceStore(directory);
+  for (const operation of [pending, revoked, legacy]) {
+    assert.equal(cleaned.workspaceEnrollment(operation.connection_id), null);
+  }
+  assert.equal(cleaned.get(device.device_id).device_id, device.device_id);
+  assert.equal(cleaned.workspaceEnrollment(paired.connection_id).state, 'paired');
 });

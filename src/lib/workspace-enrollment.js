@@ -56,6 +56,18 @@ export class WorkspaceEnrollment {
     this.tickets = new Map();
   }
 
+  pruneTickets(now) {
+    for (const [id, ticket] of this.tickets) {
+      if (ticket.expiresAt <= now) this.tickets.delete(id);
+    }
+  }
+
+  prune() {
+    const now = this.now();
+    this.pruneTickets(now);
+    this.store.pruneWorkspaceEnrollments(now);
+  }
+
   issue(input) {
     const { connectionId, requestId } = operation(input);
     const point = publicPoint(input.public_key);
@@ -65,9 +77,7 @@ export class WorkspaceEnrollment {
     }
     const current = this.store.workspaceEnrollment(connectionId);
     const now = this.now();
-    for (const [id, ticket] of this.tickets) {
-      if (ticket.expiresAt <= now) this.tickets.delete(id);
-    }
+    this.pruneTickets(now);
     if (current) {
       if (current.state === 'revoked') throw refusal(410, 'enrollment_revoked');
       if (current.request_id !== requestId) throw refusal(409, 'enrollment_request_mismatch');
@@ -86,7 +96,9 @@ export class WorkspaceEnrollment {
       point,
       name: input.device_name.trim(),
     };
-    this.store.setWorkspaceEnrollment(connectionId, { state: 'pending', request_id: requestId });
+    this.store.setWorkspaceEnrollment(connectionId, {
+      state: 'pending', request_id: requestId, expires_at: ticket.expiresAt,
+    });
     this.tickets.set(connectionId, ticket);
     return { ticket: ticket.value, expires_at: new Date(ticket.expiresAt).toISOString() };
   }
@@ -151,14 +163,14 @@ export class WorkspaceEnrollment {
     const { connectionId, requestId } = operation(input);
     const current = this.store.workspaceEnrollment(connectionId);
     if (current?.state !== 'pending' || current.request_id !== requestId) return { discarded: false };
-    this.store.setWorkspaceEnrollment(connectionId, { state: 'expired', request_id: requestId });
+    this.store.expireWorkspaceEnrollment(connectionId, requestId, this.now());
     this.tickets.delete(connectionId);
     return { discarded: true };
   }
 
   revoke(input) {
     const { connectionId, requestId } = operation(input);
-    const deviceId = this.store.revokeWorkspaceEnrollment(connectionId, requestId);
+    const deviceId = this.store.revokeWorkspaceEnrollment(connectionId, requestId, this.now());
     this.tickets.delete(connectionId);
     if (deviceId) this.hub.kick(deviceId, CLOSE_UNPAIRED, 'unpaired');
     return { revoked: true };

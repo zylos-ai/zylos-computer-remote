@@ -10,6 +10,12 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { hashPairingCode, newPairingCode, normalizePairingCode, PAIRING_CODE_LEN } from './crypto.js';
 
+const WORKSPACE_FENCE_RETENTION_MS = 24 * 60 * 60_000;
+
+function workspaceFence(state, requestId, now) {
+  return { state, request_id: requestId, remove_after: now + WORKSPACE_FENCE_RETENTION_MS };
+}
+
 export function ensureDataDir(dir) {
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
   fs.chmodSync(dir, 0o700);
@@ -62,12 +68,39 @@ export class DeviceStore {
     this.save(this.devices, workspace);
   }
 
-  revokeWorkspaceEnrollment(connectionId, requestId) {
+  expireWorkspaceEnrollment(connectionId, requestId, now) {
+    this.setWorkspaceEnrollment(connectionId, workspaceFence('expired', requestId, now));
+  }
+
+  pruneWorkspaceEnrollments(now) {
+    const workspace = new Map(this.workspace);
+    let changed = false;
+    for (const [id, record] of workspace) {
+      if (record.state === 'pending') {
+        // Legacy pending records have no persisted deadline or surviving ticket.
+        const expiredAt = Number.isFinite(record.expires_at) ? record.expires_at : now;
+        if (expiredAt > now) continue;
+        workspace.set(id, workspaceFence('expired', record.request_id, expiredAt));
+        changed = true;
+      }
+      const fence = workspace.get(id);
+      if (fence.state !== 'expired' && fence.state !== 'revoked') continue;
+      if (!Number.isFinite(fence.remove_after)) {
+        workspace.set(id, workspaceFence(fence.state, fence.request_id, now));
+        changed = true;
+      } else if (fence.remove_after <= now) {
+        workspace.delete(id);
+        changed = true;
+      }
+    }
+    if (changed) this.save(this.devices, workspace);
+  }
+
+  revokeWorkspaceEnrollment(connectionId, requestId, now) {
     const existing = this.workspaceEnrollment(connectionId);
     if (existing?.state === 'revoked') return null;
-    const workspace = new Map(this.workspace).set(connectionId, {
-      state: 'revoked', request_id: existing?.request_id || requestId,
-    });
+    const workspace = new Map(this.workspace).set(connectionId,
+      workspaceFence('revoked', existing?.request_id || requestId, now));
     const devices = new Map(this.devices);
     if (existing?.device_id) devices.delete(existing.device_id);
     this.save(devices, workspace);
@@ -104,14 +137,14 @@ export class DeviceStore {
     return d;
   }
 
-  remove(id) {
+  remove(id, now = Date.now()) {
     if (!this.devices.has(id)) return false;
     const devices = new Map(this.devices);
     devices.delete(id);
     const workspace = new Map(this.workspace);
     for (const [connectionId, record] of workspace) {
       if (record.device_id === id) {
-        workspace.set(connectionId, { state: 'revoked', request_id: record.request_id });
+        workspace.set(connectionId, workspaceFence('revoked', record.request_id, now));
         break;
       }
     }

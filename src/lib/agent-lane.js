@@ -409,7 +409,7 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
         const body = await readJSON(req, MAX_BODY);
         const d = store.get(String(body.device || ''));
         if (!d) return sendJSON(res, 404, { error: 'unknown_device' });
-        store.remove(d.device_id);
+        store.remove(d.device_id, now());
         hub.kick(d.device_id, CLOSE_UNPAIRED, 'unpaired');
         log.info(`unpair: device ${d.device_id} removed by agent`);
         return sendJSON(res, 200, { ok: true, device_id: d.device_id });
