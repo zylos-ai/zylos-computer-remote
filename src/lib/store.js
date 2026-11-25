@@ -78,7 +78,7 @@ export class DeviceStore {
   list() { return [...this.devices.values()]; }
 
   /** point = 65-byte uncompressed public key. */
-  add({ point, name, osVersion, clientVersion, now, workspaceConnectionId }) {
+  add({ point, name, osVersion, clientVersion, now, workspaceReceipt }) {
     const d = {
       device_id: crypto.randomUUID(),
       name: name || 'Mac',
@@ -89,11 +89,13 @@ export class DeviceStore {
       last_seen_at: null,
     };
     const devices = new Map(this.devices).set(d.device_id, d);
-    if (workspaceConnectionId) {
-      const pending = this.workspaceEnrollment(workspaceConnectionId);
+    if (workspaceReceipt) {
+      const { connectionId, ticketHash, expiresAt } = workspaceReceipt;
+      const pending = this.workspaceEnrollment(connectionId);
       if (pending?.state !== 'pending') throw new Error('workspace enrollment is no longer pending');
-      const workspace = new Map(this.workspace).set(workspaceConnectionId, {
+      const workspace = new Map(this.workspace).set(connectionId, {
         state: 'paired', request_id: pending.request_id, device_id: d.device_id,
+        ticket_hash: ticketHash, receipt_expires_at: expiresAt,
       });
       this.save(devices, workspace);
     } else {

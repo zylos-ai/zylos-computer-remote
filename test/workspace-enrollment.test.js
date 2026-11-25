@@ -50,10 +50,13 @@ test('Workspace grant enrolls exactly one device and revokes its live session', 
   const exchange = service.deviceURL + '/device/v1/workspace-pair';
   assert.equal((await postJSON(exchange, redemption(foreign, request, ticket))).status, 401);
   assert.equal((await postJSON(exchange, redemption(device, { ...request, request_id: crypto.randomUUID() }, ticket))).status, 401);
+  assert.equal((await postJSON(exchange + '/receipt', redemption(device, request, ticket))).status, 401);
   const accepted = await postJSON(exchange, redemption(device, request, ticket));
   assert.equal(accepted.status, 200);
   device.deviceId = accepted.json.device_id;
   assert.equal((await postJSON(exchange, redemption(device, request, ticket))).status, 401);
+  assert.deepEqual(await postJSON(exchange + '/receipt', redemption(device, request, ticket)), accepted);
+  assert.equal((await postJSON(exchange + '/receipt', redemption(foreign, request, ticket))).status, 401);
   assert.deepEqual(await status(), { state: 'paired', device_id: device.deviceId, online: false });
   assert.ok((await device.connect()).authOK);
   assert.deepEqual(await status(), { state: 'paired', device_id: device.deviceId, online: true });
@@ -62,6 +65,7 @@ test('Workspace grant enrolls exactly one device and revokes its live session', 
   assert.deepEqual(await postJSON(service.agentURL + api + '/revoke', revoke, headers), { status: 200, json: { revoked: true } });
   assert.equal((await device.closed).code, 4001);
   assert.deepEqual(await status(), { state: 'revoked', online: false });
+  assert.equal((await postJSON(exchange + '/receipt', redemption(device, request, ticket))).status, 401);
   assert.equal((await device.connect()).closeCode, 4401);
   assert.equal((await postJSON(service.agentURL + api, request, headers)).status, 410);
   const saved = fs.readFileSync(path.join(service.dir, 'devices.json'), 'utf8');

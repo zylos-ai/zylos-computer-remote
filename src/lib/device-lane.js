@@ -16,6 +16,7 @@ import { diagnostic, safeId, safeVersion, safeBuild, safeCallContext } from './d
 
 const PATH_PAIR = '/device/v1/pair';
 const PATH_WORKSPACE_PAIR = '/device/v1/workspace-pair';
+const PATH_WORKSPACE_RECEIPT = '/device/v1/workspace-pair/receipt';
 const PATH_UNPAIR = '/device/v1/unpair';
 const PATH_WS = '/device/v1/ws';
 const MAX_FRAME = 16 << 20;
@@ -91,7 +92,9 @@ export function createDeviceLane({ cfg, store, codes, limiter, hub, log, enrollm
     const p = pathOf(req);
     try {
       if (p === PATH_PAIR && req.method === 'POST') return await pair(req, res);
-      if (p === PATH_WORKSPACE_PAIR && req.method === 'POST' && enrollment) return await workspacePair(req, res);
+      if (req.method === 'POST' && enrollment && (p === PATH_WORKSPACE_PAIR || p === PATH_WORKSPACE_RECEIPT)) {
+        return await workspacePair(req, res, p === PATH_WORKSPACE_RECEIPT);
+      }
       if (p === PATH_UNPAIR && req.method === 'POST') return await unpair(req, res);
       if (p === PATH_WS) return sendJSON(res, 426, { error: 'upgrade_required' });
       return sendJSON(res, 404, { error: 'not_found' });
@@ -128,13 +131,14 @@ export function createDeviceLane({ cfg, store, codes, limiter, hub, log, enrollm
     return sendJSON(res, 200, { device_id: d.device_id });
   }
 
-  async function workspacePair(req, res) {
+  async function workspacePair(req, res, receiptOnly) {
     const ip = clientIP(req);
     const t = now();
     if (!enrollmentLimiter.allow(ip, t)) return sendJSON(res, 429, { error: 'rate_limited' });
     const body = await readJSON(req, 4096);
     try {
-      return sendJSON(res, 200, enrollment.redeem(body));
+      const result = receiptOnly ? enrollment.receipt(body) : enrollment.redeem(body);
+      return sendJSON(res, 200, result);
     } catch (err) {
       if (err.status === 401) enrollmentLimiter.fail(ip, t);
       throw err;

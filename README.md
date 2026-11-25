@@ -38,7 +38,10 @@ following UTF-8 fields joined by LF, with no trailing LF: the constant
 `openmax-desktop-enrollment-v1`, connection ID, request ID, ticket, and public key.
 The signature is DER ECDSA P-256 with SHA-256, encoded as standard base64. Successful
 redemption consumes the ticket and persists the device and its Workspace binding
-together. The desktop then uses the normal signed WebSocket handshake.
+together. If the redeem response is lost, the same signed request can read the
+committed device ID at `POST /device/v1/workspace-pair/receipt` until ticket expiry.
+This receipt cannot create another device. The desktop then uses the normal signed
+WebSocket handshake.
 
 The Agent reads enrollment status with `GET /v1/workspace-enrollment` and the
 connection/request IDs. A paired device is online while it has an authenticated

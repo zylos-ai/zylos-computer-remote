@@ -31,6 +31,10 @@ function publicPoint(input) {
     : null;
 }
 
+function ticketHash(ticket) {
+  return crypto.createHash('sha256').update(ticket).digest();
+}
+
 function signatureValid(point, input) {
   if (typeof input.proof !== 'string' || input.proof.length > 104) return false;
   const proof = Buffer.from(input.proof, 'base64');
@@ -116,11 +120,30 @@ export class WorkspaceEnrollment {
       throw refusal(401, 'invalid_enrollment_ticket');
     }
     const device = this.store.add({
-      point, name: ticket.name, now, workspaceConnectionId: connectionId,
+      point, name: ticket.name, now,
+      workspaceReceipt: { connectionId, ticketHash: ticketHash(ticket.value).toString('hex'), expiresAt: ticket.expiresAt },
       osVersion: typeof input.os_version === 'string' ? input.os_version.slice(0, 200) : '',
       clientVersion: typeof input.client_version === 'string' ? input.client_version.slice(0, 64) : '',
     });
     this.tickets.delete(connectionId);
+    return { device_id: device.device_id };
+  }
+
+  receipt(input) {
+    const { connectionId, requestId } = operation(input);
+    const current = this.store.workspaceEnrollment(connectionId);
+    if (current?.state !== 'paired' || current.request_id !== requestId ||
+        !Number.isFinite(current.receipt_expires_at) || this.now() >= current.receipt_expires_at ||
+        typeof current.ticket_hash !== 'string' || !/^[0-9a-f]{64}$/.test(current.ticket_hash) ||
+        typeof input.ticket !== 'string' || !TICKET.test(input.ticket) ||
+        !crypto.timingSafeEqual(ticketHash(input.ticket), Buffer.from(current.ticket_hash, 'hex'))) {
+      throw refusal(401, 'invalid_enrollment_ticket');
+    }
+    const device = this.store.get(current.device_id);
+    const point = publicPoint(input.public_key);
+    if (!device || !point || device.public_key !== point.toString('base64') || !signatureValid(point, input)) {
+      throw refusal(401, 'invalid_enrollment_ticket');
+    }
     return { device_id: device.device_id };
   }
 
