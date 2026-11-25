@@ -1,0 +1,98 @@
+import assert from 'node:assert/strict';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
+import { test } from 'node:test';
+import { DeviceStore } from '../src/lib/store.js';
+import { WorkspaceEnrollment } from '../src/lib/workspace-enrollment.js';
+import { postJSON, SimDevice, startService } from './helpers.js';
+
+const api = '/v1/workspace-enrollment';
+
+function requestFor(device) {
+  return {
+    connection_id: crypto.randomUUID(),
+    request_id: crypto.randomUUID(),
+    public_key: device.publicKeyB64(),
+    device_name: 'Workspace test Mac',
+  };
+}
+
+function redemption(device, request, ticket) {
+  const proof = device.sign([
+    'openmax-desktop-enrollment-v1', request.connection_id, request.request_id, ticket, request.public_key,
+  ].join('\n'));
+  return { ...request, ticket, proof };
+}
+
+test('Workspace grant enrolls exactly one device and revokes its live session', async (t) => {
+  const service = await startService();
+  t.after(async () => {
+    await service.stop();
+    fs.rmSync(service.dir, { recursive: true, force: true });
+  });
+  const headers = { 'X-Computer-Remote-Token': service.token() };
+  const device = new SimDevice({ baseURL: service.deviceURL });
+  const foreign = new SimDevice({ baseURL: service.deviceURL });
+  const request = requestFor(device);
+  const query = new URLSearchParams({ connection_id: request.connection_id, request_id: request.request_id });
+  const status = async () => (await fetch(service.agentURL + api + '?' + query, { headers })).json();
+
+  assert.equal((await postJSON(service.agentURL + api, request)).status, 401);
+  assert.equal((await postJSON(service.deviceURL + api, request, headers)).status, 404);
+  const issued = await postJSON(service.agentURL + api, request, headers);
+  assert.equal(issued.status, 200);
+  assert.deepEqual(await postJSON(service.agentURL + api, request, headers), issued);
+  assert.equal((await status()).state, 'pending');
+
+  const ticket = issued.json.ticket;
+  const exchange = service.deviceURL + '/device/v1/workspace-pair';
+  assert.equal((await postJSON(exchange, redemption(foreign, request, ticket))).status, 401);
+  assert.equal((await postJSON(exchange, redemption(device, { ...request, request_id: crypto.randomUUID() }, ticket))).status, 401);
+  const accepted = await postJSON(exchange, redemption(device, request, ticket));
+  assert.equal(accepted.status, 200);
+  device.deviceId = accepted.json.device_id;
+  assert.equal((await postJSON(exchange, redemption(device, request, ticket))).status, 401);
+  assert.deepEqual(await status(), { state: 'paired', device_id: device.deviceId, online: false });
+  assert.ok((await device.connect()).authOK);
+  assert.deepEqual(await status(), { state: 'paired', device_id: device.deviceId, online: true });
+
+  const revoke = { connection_id: request.connection_id, request_id: crypto.randomUUID() };
+  assert.deepEqual(await postJSON(service.agentURL + api + '/revoke', revoke, headers), { status: 200, json: { revoked: true } });
+  assert.equal((await device.closed).code, 4001);
+  assert.deepEqual(await status(), { state: 'revoked', online: false });
+  assert.equal((await device.connect()).closeCode, 4401);
+  assert.equal((await postJSON(service.agentURL + api, request, headers)).status, 410);
+  const saved = fs.readFileSync(path.join(service.dir, 'devices.json'), 'utf8');
+  assert.ok(!saved.includes(ticket) && !service.logs().includes(ticket));
+});
+
+test('expiry, restart and a revoke before preparation cannot reissue a pending grant', (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-workspace-enroll-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const hub = { live: () => null, kick: () => assert.fail('no device should be kicked') };
+  let now = Date.now();
+  const enrollment = new WorkspaceEnrollment(new DeviceStore(directory), hub, () => now);
+  const mac = new SimDevice({ baseURL: 'http://127.0.0.1' });
+  const pending = requestFor(mac);
+  const { ticket } = enrollment.issue(pending);
+  const restarted = new WorkspaceEnrollment(new DeviceStore(directory), hub, () => now);
+  assert.throws(() => restarted.issue(pending), { status: 410 });
+  assert.throws(() => restarted.redeem(redemption(mac, pending, ticket)), { status: 401 });
+
+  now += 5 * 60_000;
+  assert.throws(() => enrollment.redeem(redemption(mac, pending, ticket)), { status: 401 });
+  assert.throws(() => enrollment.issue(pending), { status: 410 });
+
+  const discarded = requestFor(mac);
+  const second = enrollment.issue(discarded);
+  assert.deepEqual(enrollment.discard({ ...discarded, request_id: crypto.randomUUID() }), { discarded: false });
+  assert.deepEqual(enrollment.discard(discarded), { discarded: true });
+  assert.throws(() => enrollment.redeem(redemption(mac, discarded, second.ticket)), { status: 401 });
+
+  const late = requestFor(mac);
+  assert.deepEqual(enrollment.revoke({ ...late, request_id: crypto.randomUUID() }), { revoked: true });
+  assert.throws(() => enrollment.issue(late), { status: 410 });
+  assert.throws(() => new WorkspaceEnrollment(new DeviceStore(directory), hub).issue(late), { status: 410 });
+});

@@ -169,7 +169,7 @@ function capabilityRefusal(deviceId, missing) {
     ...transportFailureEvidence({ dispatch_state: 'not_sent' }), retry_input: false } };
 }
 
-export function createAgentLane({ cfg, store, codes, hub, token, log, history, now = Date.now }) {
+export function createAgentLane({ cfg, store, codes, hub, token, log, history, enrollment, now = Date.now }) {
   function deviceView(d) {
     const c = hub.live(d.device_id);
     return {
@@ -380,6 +380,21 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, n
         if (!history) return sendJSON(res,503,{error:'history_unavailable'});
         const record = history.recordFeedback({...body,device},feedbackProvenance.scope(connection));
         return sendJSON(res,200,{device_id:device,record,reference_only:true,automatic_replay_allowed:false,requires_fresh_observation:true});
+      }
+      if (enrollment && p === '/v1/workspace-enrollment') {
+        if (req.method === 'POST') return sendJSON(res, 200, enrollment.issue(await readJSON(req, 4096)));
+        if (req.method === 'GET') {
+          const params = new URL(req.url, 'http://x').searchParams;
+          return sendJSON(res, 200, enrollment.status({
+            connection_id: params.get('connection_id'), request_id: params.get('request_id'),
+          }));
+        }
+      }
+      if (enrollment && req.method === 'POST' && p === '/v1/workspace-enrollment/revoke') {
+        return sendJSON(res, 200, enrollment.revoke(await readJSON(req, 4096)));
+      }
+      if (enrollment && req.method === 'POST' && p === '/v1/workspace-enrollment/discard') {
+        return sendJSON(res, 200, enrollment.discard(await readJSON(req, 4096)));
       }
       if (req.method === 'GET' && p === '/v1/devices') return sendJSON(res, 200, { devices: store.list().map(deviceView) });
       if (req.method === 'POST' && p === '/v1/pair-code') {

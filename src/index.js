@@ -11,6 +11,7 @@ import { Hub } from './lib/hub.js';
 import { createDeviceLane } from './lib/device-lane.js';
 import { createAgentLane } from './lib/agent-lane.js';
 import { OperationHistory } from './lib/history.js';
+import { WorkspaceEnrollment } from './lib/workspace-enrollment.js';
 
 const ts = () => new Date().toISOString();
 const log = {
@@ -44,16 +45,19 @@ async function main() {
   ensureDataDir(cfg.dataDir);
   const store = new DeviceStore(cfg.dataDir);
   const codes = new PairingCodes(cfg.pairingTtlMs);
-  const limiter = new FailLimiter({ perKey: cfg.pairFailMaxPerIp, global: cfg.pairFailMaxGlobal, windowMs: cfg.pairFailWindowMs });
+  const limitOptions = { perKey: cfg.pairFailMaxPerIp, global: cfg.pairFailMaxGlobal, windowMs: cfg.pairFailWindowMs };
+  const limiter = new FailLimiter(limitOptions);
+  const enrollmentLimiter = new FailLimiter(limitOptions);
   const hub = new Hub(cfg, log);
   const token = loadOrCreateToken(cfg.dataDir);
 
-  const device = createDeviceLane({ cfg, store, codes, limiter, hub, log });
+  const enrollment = new WorkspaceEnrollment(store, hub);
+  const device = createDeviceLane({ cfg, store, codes, limiter, hub, log, enrollment, enrollmentLimiter });
   const history = new OperationHistory(cfg.dataDir);
   if (history.error) log.error(`history disabled: ${history.error}`);
   const historyMaintenance = setInterval(() => history.prune(), 60 * 60_000);
   historyMaintenance.unref();
-  const agent = createAgentLane({ cfg, store, codes, hub, token, log, history });
+  const agent = createAgentLane({ cfg, store, codes, hub, token, log, history, enrollment });
   const devicePort = await listen(device.server, cfg.devicePort, cfg.host);
   const agentPort = await listen(agent.server, cfg.agentPort, cfg.host);
   // Recorded so the CLI finds a non-default agent port without extra config.

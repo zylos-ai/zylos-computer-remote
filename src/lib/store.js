@@ -19,7 +19,6 @@ function writeJsonAtomic(file, value) {
   const tmp = `${file}.${process.pid}.${crypto.randomBytes(4).toString('hex')}.tmp`;
   fs.writeFileSync(tmp, JSON.stringify(value, null, 2) + '\n', { mode: 0o600 });
   fs.renameSync(tmp, file);
-  fs.chmodSync(file, 0o600);
 }
 
 export class DeviceStore {
@@ -27,6 +26,7 @@ export class DeviceStore {
     this.dir = dir;
     this.file = path.join(dir, 'devices.json');
     this.devices = new Map();
+    this.workspace = new Map();
     this.load();
   }
 
@@ -38,20 +38,47 @@ export class DeviceStore {
       if (err.code === 'ENOENT') return;
       throw new Error(`cannot read ${this.file}: ${err.message}`);
     }
+    for (const [connectionId, record] of Object.entries(data.workspace_enrollments || {})) {
+      this.workspace.set(connectionId, record);
+    }
     for (const d of data.devices || []) {
       if (d && d.device_id && d.public_key) this.devices.set(d.device_id, d);
     }
   }
 
-  save() {
-    writeJsonAtomic(this.file, { version: 1, devices: [...this.devices.values()] });
+  save(devices = this.devices, workspace = this.workspace) {
+    writeJsonAtomic(this.file, {
+      version: 1, devices: [...devices.values()],
+      ...(workspace.size ? { workspace_enrollments: Object.fromEntries(workspace) } : {}),
+    });
+    this.devices = devices;
+    this.workspace = workspace;
+  }
+
+  workspaceEnrollment(connectionId) { return this.workspace.get(connectionId) || null; }
+
+  setWorkspaceEnrollment(connectionId, record) {
+    const workspace = new Map(this.workspace).set(connectionId, record);
+    this.save(this.devices, workspace);
+  }
+
+  revokeWorkspaceEnrollment(connectionId, requestId) {
+    const existing = this.workspaceEnrollment(connectionId);
+    if (existing?.state === 'revoked') return null;
+    const workspace = new Map(this.workspace).set(connectionId, {
+      state: 'revoked', request_id: existing?.request_id || requestId,
+    });
+    const devices = new Map(this.devices);
+    if (existing?.device_id) devices.delete(existing.device_id);
+    this.save(devices, workspace);
+    return existing?.device_id || null;
   }
 
   get(id) { return this.devices.get(id) || null; }
   list() { return [...this.devices.values()]; }
 
   /** point = 65-byte uncompressed public key. */
-  add({ point, name, osVersion, clientVersion, now }) {
+  add({ point, name, osVersion, clientVersion, now, workspaceConnectionId }) {
     const d = {
       device_id: crypto.randomUUID(),
       name: name || 'Mac',
@@ -61,24 +88,41 @@ export class DeviceStore {
       created_at: new Date(now).toISOString(),
       last_seen_at: null,
     };
-    this.devices.set(d.device_id, d);
-    this.save();
+    const devices = new Map(this.devices).set(d.device_id, d);
+    if (workspaceConnectionId) {
+      const pending = this.workspaceEnrollment(workspaceConnectionId);
+      if (pending?.state !== 'pending') throw new Error('workspace enrollment is no longer pending');
+      const workspace = new Map(this.workspace).set(workspaceConnectionId, {
+        state: 'paired', request_id: pending.request_id, device_id: d.device_id,
+      });
+      this.save(devices, workspace);
+    } else {
+      this.save(devices);
+    }
     return d;
   }
 
   remove(id) {
-    const had = this.devices.delete(id);
-    if (had) this.save();
-    return had;
+    if (!this.devices.has(id)) return false;
+    const devices = new Map(this.devices);
+    devices.delete(id);
+    const workspace = new Map(this.workspace);
+    for (const [connectionId, record] of workspace) {
+      if (record.device_id === id) {
+        workspace.set(connectionId, { state: 'revoked', request_id: record.request_id });
+        break;
+      }
+    }
+    this.save(devices, workspace);
+    return true;
   }
 
   /** Persisted on connect/disconnect only (not every heartbeat). */
   touch(id, now, extra = {}) {
     const d = this.devices.get(id);
     if (!d) return;
-    d.last_seen_at = new Date(now).toISOString();
-    Object.assign(d, extra);
-    this.save();
+    const devices = new Map(this.devices).set(id, { ...d, last_seen_at: new Date(now).toISOString(), ...extra });
+    this.save(devices);
   }
 }
 

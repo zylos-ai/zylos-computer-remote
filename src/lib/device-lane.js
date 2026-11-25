@@ -1,6 +1,7 @@
 // Device lane: the public surface (Caddy /computer-remote/* strips the prefix
 // and proxies here). Serves exactly the cws-connect device gateway paths:
 //   POST /device/v1/pair    {code, public_key, device_name, os_version, client_version} -> {device_id}
+//   POST /device/v1/workspace-pair  one-time, device-signed Workspace enrollment
 //   POST /device/v1/unpair  {device_id, ts, sig=ES256("device_id|ts")}                 -> {ok:true}
 //   GET  /device/v1/ws      hello -> auth -> auth_ok, ping/pong, status,
 //                           action.request/action.result, session.event, session.end
@@ -14,6 +15,7 @@ import { DeviceConn, CLOSE_UNAUTHORIZED, CLOSE_UNPAIRED, CLOSE_HEARTBEAT_TIMEOUT
 import { diagnostic, safeId, safeVersion, safeBuild, safeCallContext } from './diagnostics.js';
 
 const PATH_PAIR = '/device/v1/pair';
+const PATH_WORKSPACE_PAIR = '/device/v1/workspace-pair';
 const PATH_UNPAIR = '/device/v1/unpair';
 const PATH_WS = '/device/v1/ws';
 const MAX_FRAME = 16 << 20;
@@ -84,11 +86,12 @@ function withinSkew(ts, now, skewMs) {
   return Number.isInteger(ts) && Math.abs(now - ts * 1000) <= skewMs;
 }
 
-export function createDeviceLane({ cfg, store, codes, limiter, hub, log, now = Date.now }) {
+export function createDeviceLane({ cfg, store, codes, limiter, hub, log, enrollment, enrollmentLimiter, now = Date.now }) {
   const server = http.createServer(async (req, res) => {
     const p = pathOf(req);
     try {
       if (p === PATH_PAIR && req.method === 'POST') return await pair(req, res);
+      if (p === PATH_WORKSPACE_PAIR && req.method === 'POST' && enrollment) return await workspacePair(req, res);
       if (p === PATH_UNPAIR && req.method === 'POST') return await unpair(req, res);
       if (p === PATH_WS) return sendJSON(res, 426, { error: 'upgrade_required' });
       return sendJSON(res, 404, { error: 'not_found' });
@@ -123,6 +126,19 @@ export function createDeviceLane({ cfg, store, codes, limiter, hub, log, now = D
     });
     log.info(`pair: device ${d.device_id} "${d.name}" key=${keyFingerprint(point)}`);
     return sendJSON(res, 200, { device_id: d.device_id });
+  }
+
+  async function workspacePair(req, res) {
+    const ip = clientIP(req);
+    const t = now();
+    if (!enrollmentLimiter.allow(ip, t)) return sendJSON(res, 429, { error: 'rate_limited' });
+    const body = await readJSON(req, 4096);
+    try {
+      return sendJSON(res, 200, enrollment.redeem(body));
+    } catch (err) {
+      if (err.status === 401) enrollmentLimiter.fail(ip, t);
+      throw err;
+    }
   }
 
   async function unpair(req, res) {
