@@ -10,6 +10,7 @@ import { exactCaptureMetadata, exactCaptureFailure, exactCaptureDiagnostics } fr
 // scroll_direction, ...) are mapped onto them.
 
 import fs from 'node:fs';
+import { validateScreenshotOptions } from './compact-observe.js';
 import { maskedCaptureMetadata } from './masked-capture-metadata.js';
 import os from 'node:os';
 import path from 'node:path';
@@ -129,6 +130,23 @@ export function normalizeAction(a, i = 0) {
   if (t !== 'act_window' && Object.hasOwn(a.action || {}, 'scroll_unit')) throw bad('scroll_unit is supported only on a bound act_window scroll action');
   if (Object.hasOwn(a, 'ax_read_only') && !['get_window', 'observe_window'].includes(t)) throw bad('ax_read_only is only supported by get_window and observe_window');
   if (WINDOW_ACTIONS.has(t)) return normalizeWindowAction({ ...a, type: t });
+  if (Object.hasOwn(a, 'element')) {
+    // Element-indexed addressing: the gateway maps the index onto the ref of
+    // the latest AX snapshot in this session (see compact-observe.js).
+    if (!Number.isInteger(a.element) || a.element < 0) throw bad(`actions[${i}].element must be a non-negative integer`);
+    const base = { element: a.element, ...(Number.isInteger(a.snapshot_id) ? { snapshot_id: a.snapshot_id } : {}) };
+    switch (t) {
+      case 'click': case 'left_click': return { type: 'click', ...base };
+      case 'ax_action': return { type: 'ax_action', ...base, action: a.ax_action || a.name || 'press' };
+      case 'type': case 'ax_type':
+        if (typeof a.text !== 'string' || a.text === '') throw bad(`actions[${i}] type needs non-empty text`);
+        return { type: 'type', ...base, text: a.text };
+      case 'ax_set_value':
+        if (typeof a.value !== 'string') throw bad(`actions[${i}] ax_set_value needs value`);
+        return { type: 'ax_set_value', ...base, value: a.value };
+      default: throw bad(`actions[${i}] ${t} does not accept element; use click, type, ax_action or ax_set_value`);
+    }
+  }
   switch (t) {
     case 'screenshot': return { type: 'screenshot' };
     case 'click': return { type: 'click', ...xy(a, i), button: a.button || 'left' };
@@ -295,6 +313,16 @@ export function buildBatchParams(p) {
   if (p.target_app !== undefined) out.target_app = p.target_app;
   if (p.task_hint) out.task_hint = String(p.task_hint);
   if (p.screenshot_after === false) out.screenshot_after = false;
+  if (p.post_state !== undefined) {
+    if (!['ax', 'none'].includes(p.post_state)) throw bad('post_state must be ax|none');
+    out.post_state = p.post_state;
+  }
+  if (p.compact !== undefined) out.compact = p.compact === true;
+  if (p.screenshot_options !== undefined) {
+    const err = validateScreenshotOptions(p.screenshot_options);
+    if (err) throw bad(err);
+    out.screenshot_options = p.screenshot_options;
+  }
   if (p.authorization_wait_ms !== undefined) {
     if (!Number.isInteger(p.authorization_wait_ms) || p.authorization_wait_ms < 0 || p.authorization_wait_ms > 60000) throw bad('authorization_wait_ms must be an integer from 0 to 60000');
     out.authorization_wait_ms = p.authorization_wait_ms;
@@ -359,7 +387,7 @@ export function interpretExecute(data, { save = saveScreenshot, captureBackend, 
   const out = { ok: statusCode === 200 && status === 'ok', status_code: statusCode, status };
   if (body.executed !== undefined) out.executed = body.executed;
   if (body.phase_timing_ms !== undefined) out.phase_timing_ms = safePhaseTiming(body.phase_timing_ms);
-  for (const key of ['call_id', 'session_id', 'history', 'gateway_timing_ms', 'effect_reconciliation', 'diagnostics', 'recovery', 'incident', 'policy_contract', 'task_continuation', 'foreground_context', 'capabilities', 'gateway_capabilities', 'client_state', 'execution', 'dispatch_state', 'delivery_summary', 'requires_observation', 'automatic_replay_allowed', 'retry_input']) {
+  for (const key of ['call_id', 'session_id', 'history', 'gateway_timing_ms', 'effect_reconciliation', 'diagnostics', 'recovery', 'incident', 'policy_contract', 'task_continuation', 'foreground_context', 'capabilities', 'gateway_capabilities', 'client_state', 'execution', 'dispatch_state', 'delivery_summary', 'requires_observation', 'automatic_replay_allowed', 'retry_input', 'ax_text', 'ax_changes', 'element_snapshot_id', 'post_state_error', 'screenshot_options_applied']) {
     if (body[key] !== undefined) out[key] = body[key];
   }
   if (body.native_outcomes !== undefined) out.native_outcomes = safeNativeOutcomes(body.native_outcomes, { includeBundle: true });

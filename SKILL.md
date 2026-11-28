@@ -66,6 +66,29 @@ Use `--device` when selection is ambiguous. Output is JSON: exit 0 means the
 request completed, exit 2 means a non-ok device result, exit 1 means usage or
 transport failure. Inspect the result; success alone does not prove UI effect.
 
+## Fast path: compact AX observation and element-indexed batches (unreleased)
+
+Cuts observe-only round trips and image reads. Fully optional; legacy calls are unchanged.
+
+```bash
+node $C act '[{"type":"ax_snapshot"}]' --app BUNDLE --observe ax   # numbered text, no image
+node $C act '[{"type":"click","element":12},{"type":"type","element":7,"text":"hi"},{"type":"key","text":"enter"}]' --app BUNDLE --observe ax
+node $C screenshot --shot-edge 960 --jpeg=60                       # smaller image when pixels are needed
+```
+
+- `--observe ax` returns `ax_text` (`[i] Role "name" ="value" (flags)`), `ax_changes`
+  (+/- lines vs the previous snapshot in this session) and no screenshot; the gateway
+  appends one read-only `ax_snapshot` when the batch has room. `shot` (default), `both`, `none`.
+- `element: i` addresses node `i` of the **latest** snapshot of this session (click → AX press,
+  type → AX type, `ax_set_value`). Pass `snapshot_id` (= `element_snapshot_id`) to fail fast if a
+  newer snapshot replaced it. Stale indexes are refused before reaching the Mac; refs are
+  still validated on the Mac.
+- Batches still stop on the first failure (`executed`). Use AX text to confirm routine steps
+  and take a screenshot when the AX tree is empty/unhelpful (canvas, iPhone Mirroring, images)
+  or before an irreversible step (send/post/pay).
+- `--shot-edge N` (320..1440) and `--jpeg[=Q]` apply only to clients advertising
+  `screenshot_options_v1`; otherwise `screenshot_options_applied:false` and the legacy PNG arrives.
+
 ## Choose the task route before input
 
 Distinguish a requested result from a requested UI reproduction. When the result

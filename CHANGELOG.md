@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+- Add compact AX observation (`--observe ax`, `compact`, `post_state:"ax"`): numbered AX text plus a change summary instead of full snapshot JSON / screenshot.
+- Add element-indexed actions (`element: i`) resolved by the gateway onto refs of the latest snapshot in the same connection+session; stale indexes are refused before dispatch.
+- Forward `screenshot_options` (`max_edge`, `format: jpeg`, `quality`) only to clients advertising `screenshot_options_v1`; CLI `--shot-edge` / `--jpeg`.
+
 ## [0.1.6] - 2026-11-19
 
 Paired with OpenMax Computer Use 0.1.10.

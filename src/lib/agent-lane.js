@@ -17,6 +17,7 @@ import { StrictAxObservationScope, strictAxObservationFailure } from './strict-a
 import { sanitizeKeyboardDiagnosticResult, keyboardDiagnosticFailure } from './keyboard-diagnostics-result.js';
 import {sanitizeForegroundOwnerResult,foregroundOwnerFailure} from './foreground-owner-result.js';
 import crypto from 'node:crypto';
+import { ElementIndex, renderAxCompact, validateScreenshotOptions, POST_STATE_SNAPSHOT, SCREENSHOT_OPTIONS_CAPABILITY } from './compact-observe.js';
 import { sendJSON, readJSON } from './device-lane.js';
 import { CLOSE_UNPAIRED } from './hub.js';
 import { WINDOW_ACTIONS, normalizeWindowAction, requiredWindowCapabilities, DEVICE_CAPABILITY_ENFORCEMENT, rejectUnboundScrollPosition } from './window-actions.js';
@@ -170,6 +171,7 @@ function capabilityRefusal(deviceId, missing) {
 }
 
 export function createAgentLane({ cfg, store, codes, hub, token, log, history, now = Date.now }) {
+  const elementIndex = new ElementIndex();
   function deviceView(d) {
     const c = hub.live(d.device_id);
     return {
@@ -237,6 +239,20 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, n
     if (p.target_app !== undefined && (typeof p.target_app !== 'string' || !p.target_app.trim())) {
       return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_target_app', message: 'target_app must be a non-empty string' } };
     }
+    if (p.post_state !== undefined && !['ax', 'none'].includes(p.post_state)) return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_actions', message: 'post_state must be ax|none' } };
+    if (p.compact !== undefined && typeof p.compact !== 'boolean') return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_actions', message: 'compact must be a boolean' } };
+    const shotOptionsError = validateScreenshotOptions(p.screenshot_options);
+    if (shotOptionsError) return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_actions', message: shotOptionsError } };
+    // element:i -> ref of the latest snapshot in this connection+session.
+    try { actions = elementIndex.resolve(actions, d.device_id, hub.live(d.device_id), hub.sessions.get(d.device_id)?.id); }
+    catch (error) { return { device_id: d.device_id, status_code: 400, body: { error: error.code || 'invalid_actions', message: error.message } }; }
+    const userActionCount = Array.isArray(actions) ? actions.length : 0;
+    let postStateAppended = false;
+    if (p.post_state === 'ax' && Array.isArray(actions) && actions.length > 0 && actions.length < cfg.maxBatch
+      && !actions.some(a => a?.type === 'get_foreground_owner') && actions.at(-1)?.type !== 'ax_snapshot') {
+      actions = [...actions, { ...POST_STATE_SNAPSHOT }];
+      postStateAppended = true;
+    }
     const invalid = validateActions(actions, cfg.maxBatch, p.target_app);
     if (invalid) return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_actions', message: invalid } };
     if(actions.some(a=>a.type==='get_foreground_owner')&&(actions.length!==1||p.target_app!==undefined
@@ -277,6 +293,7 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, n
       ...(policy ? { interaction_policy: policy } : {}),
       ...(required.length ? { required_capabilities: required } : {}),
       screenshot_after: screenshotAfter,
+      ...(p.screenshot_options && conn?.capabilities?.includes(SCREENSHOT_OPTIONS_CAPABILITY) ? { screenshot_options: p.screenshot_options } : {}),
       ...(p.authorization_wait_ms !== undefined ? { authorization_wait_ms: p.authorization_wait_ms } : {}),
     };
     const started = Date.now();
@@ -321,7 +338,27 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, n
     catch {r.result=foregroundOwnerFailure(r.result);}
     const status = typeof r.result.status === 'string' ? r.result.status : 'error';
     diagnostic(log, 'execute_result', { ...context, ...timing, ...resultDiagnostic(r.result) });
-    return { device_id: d.device_id, status_code: mapResultStatus(status), body: { ...r.result, call_id: callId, session_id: s.id, gateway_timing_ms: gatewayTiming() } };
+    let finalStatus = status;
+    const out = { ...r.result, call_id: callId, session_id: s.id };
+    if (postStateAppended) {
+      // The appended read-only snapshot is gateway bookkeeping: report the
+      // agent's own batch length, and never turn a completed batch into an error.
+      if (Number.isInteger(out.executed)) out.executed = Math.min(out.executed, userActionCount);
+      if (status !== 'ok' && out.executed === userActionCount && !out.ax_snapshot && !out.post_ax_snapshot && out.error?.code !== 'paused') {
+        out.post_state_error = out.error || { code: status };
+        delete out.error; out.status = finalStatus = 'ok';
+      }
+    }
+    if (p.screenshot_options !== undefined) out.screenshot_options_applied = !!conn?.capabilities?.includes(SCREENSHOT_OPTIONS_CAPABILITY);
+    const recorded = elementIndex.record(d.device_id, conn, s.id, out);
+    if (recorded && p.compact === true) {
+      out.ax_text = renderAxCompact(recorded.snapshot);
+      out.ax_changes = recorded.changes;
+      out.element_snapshot_id = recorded.snapshot.snapshot_id ?? null;
+      delete out.ax_snapshot; delete out.post_ax_snapshot;
+    }
+    out.gateway_timing_ms = gatewayTiming();
+    return { device_id: d.device_id, status_code: mapResultStatus(finalStatus), body: out };
   }
 
   async function execute(body) {
