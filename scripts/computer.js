@@ -9,9 +9,11 @@
  *   computer.js diagnostics [--device ID]        cached read-only updater diagnostics; no update check
  *   computer.js history [--device ID] [--app BUNDLE] [--action KIND] [--effect VERDICT] [--status STATUS] [--limit 20] [--call ID]
  *   computer.js history-feedback '<json>' [--device ID] explicit verdict linked to fresh bound observation
- *   computer.js screenshot [--device ID] [--app BUNDLE]
+ *   computer.js screenshot [--device ID] [--app BUNDLE] [--shot-edge N] [--jpeg[=Q]]
  *   computer.js act '<json>' [--device ID] [--app BUNDLE] [--no-screenshot] [--allow-foreground]
- *        <json> = [actions...]  or  {"actions":[...], "target_app"?, "task_hint"?, "screenshot_after"?}
+ *        [--observe ax|shot|both|none] [--compact] [--shot-edge N] [--jpeg[=Q]]
+ *        <json> = [actions...]  or  {"actions":[...], "target_app"?, "task_hint"?, "screenshot_after"?, "post_state"?, "compact"?, "screenshot_options"?}
+ *        actions may address {"element": i} from the latest ax snapshot instead of x,y
  *   computer.js capabilities [--device ID]       negotiated action/transport capabilities
  *   computer.js apps [--device ID]               running apps + granted flag
  *   computer.js files roots [--device ID]         locally authorized file roots
@@ -121,11 +123,35 @@ export function parseArgs(argv) {
     else if (a === '--timing') opts.timing = true;
     else if (a === '--timing-workflow') { opts.timingWorkflow = argv[++i] ?? ''; }
     else if (a === '--no-screenshot') opts.noShot = true;
+    else if (a === '--compact') opts.compact = true;
+    else if (a === '--observe') opts.observe = argv[++i];
+    else if (a === '--shot-edge') opts.shotEdge = Number(argv[++i]);
+    else if (a === '--jpeg') opts.jpeg = 70;
+    else if (a.startsWith('--jpeg=')) opts.jpeg = Number(a.slice(7));
     else if (a === '--allow-foreground') opts.allowForeground = true;
     else opts._.push(a);
   }
   if (opts._[0] === 'files' && ['request-root', 'request-status', 'request-cancel'].includes(opts._[1]) && (duplicate || missing)) throw Object.assign(new Error(duplicate ? 'Duplicate directory request option' : 'Directory request option requires a value'), { code: 'invalid_file_request' });
   return opts;
+}
+
+// cu-speedup: --observe ax|shot|both|none picks the post-batch observation;
+// ax => compact numbered AX text + change summary, no image. --shot-edge N and
+// --jpeg[=Q] shrink any screenshot (applied only by clients advertising
+// screenshot_options_v1; older clients return the legacy PNG).
+export function applyObserveOptions(p, opts) {
+  if (opts.observe !== undefined) {
+    if (!['ax', 'shot', 'both', 'none'].includes(opts.observe)) throw Object.assign(new Error('--observe must be ax|shot|both|none'), { status: 400 });
+    if (opts.observe === 'ax' || opts.observe === 'none') p.screenshot_after = false;
+    if (opts.observe === 'ax' || opts.observe === 'both') { p.post_state = 'ax'; p.compact = true; }
+  }
+  if (opts.compact) p.compact = true;
+  if (opts.shotEdge !== undefined || opts.jpeg !== undefined) {
+    p.screenshot_options = { ...(p.screenshot_options || {}),
+      ...(opts.shotEdge !== undefined ? { max_edge: opts.shotEdge } : {}),
+      ...(opts.jpeg !== undefined ? { format: 'jpeg', quality: opts.jpeg } : {}) };
+  }
+  return p;
 }
 
 export function actParams(raw, opts) {
@@ -136,6 +162,7 @@ export function actParams(raw, opts) {
   if (opts.app && !p.target_app) p.target_app = opts.app;
   if (opts.hint && !p.task_hint) p.task_hint = opts.hint;
   if (opts.noShot) p.screenshot_after = false;
+  applyObserveOptions(p, opts);
   // Prefer exact-window background actions. Foreground is an agent-selected
   // next step under preferred mode, not a hidden CLI/gateway replay.
   // The legacy flag is a no-op: foreground delivery is explicit per action.
@@ -187,6 +214,7 @@ const COMMANDS = {
   screenshot: async (o) => {
     const params = { actions: [{ type: 'screenshot' }], screenshot_after: false };
     if (o.app) params.target_app = o.app;
+    applyObserveOptions(params, { shotEdge: o.shotEdge, jpeg: o.jpeg });
     if (o.hint) params.task_hint = o.hint;
     return execute(o.device, 'computer.batch', params);
   },

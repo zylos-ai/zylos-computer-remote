@@ -1,0 +1,148 @@
+// Compact observation + element-index addressing (cu-speedup phase 1).
+//
+// The Mac already returns AX snapshots with opaque `ref`s and runs batches
+// stop-on-first-failure. What costs latency on the agent side is (1) reading a
+// full-size PNG after every step and (2) parsing bulky snapshot JSON to find a
+// ref. This module lets the gateway:
+//   - render the latest AX snapshot as numbered compact text ([i] role "name"),
+//   - resolve `element: i` in later actions to that snapshot's ref,
+//   - summarize what changed between two snapshots of the same session,
+//   - optionally append one read-only ax_snapshot to a batch (post_state:"ax").
+// Index i is the node's position in snapshot.nodes, so it is identical whether
+// the agent read compact text or the raw nodes array. Refs stay validated on
+// the Mac (stale_ref / stale_target), so an index can never bypass checks.
+
+export const SCREENSHOT_OPTIONS_CAPABILITY = 'screenshot_options_v1';
+export const POST_STATE_SNAPSHOT = Object.freeze({ type: 'ax_snapshot', max_depth: 12, max_nodes: 256 });
+const NOISE_ROLES = new Set(['AXGroup', 'AXUnknown', 'AXSplitGroup', 'AXLayoutArea', 'AXLayoutItem', 'AXScrollArea', 'AXSplitter']);
+const MAX_TEXT = 60;
+const MAX_CHANGE_LINES = 24;
+
+function bad(message, code = 'invalid_actions') { return Object.assign(new Error(message), { status: 400, code }); }
+
+function clip(v) {
+  if (v === undefined || v === null || v === '') return '';
+  if (typeof v === 'object') v = v.value ?? '';
+  const s = String(v).replace(/\s+/g, ' ').trim();
+  return s.length > MAX_TEXT ? `${s.slice(0, MAX_TEXT - 1)}…` : s;
+}
+
+function nodeName(n) { return clip(n?.title) || clip(n?.label) || clip(n?.description) || clip(n?.placeholder); }
+
+function nodeLine(n, i) {
+  const role = String(n?.role || '?').replace(/^AX/, '');
+  const name = nodeName(n);
+  const value = n?.is_secure ? '' : clip(n?.value);
+  const flags = [];
+  if (n?.enabled === false) flags.push('disabled');
+  if (n?.focused === true) flags.push('focused');
+  if (n?.selected === true) flags.push('selected');
+  if (n?.checked === true) flags.push('checked');
+  if (n?.is_secure) flags.push('secure');
+  return `[${i}] ${role}${n?.subrole ? `/${String(n.subrole).replace(/^AX/, '')}` : ''}${name ? ` "${name}"` : ''}${value && value !== name ? ` =${JSON.stringify(value)}` : ''}${flags.length ? ` (${flags.join(',')})` : ''}`;
+}
+
+function interesting(n) {
+  return !NOISE_ROLES.has(n?.role) || !!nodeName(n) || !!clip(n?.value) || n?.focused === true;
+}
+
+/** Numbered, indented text for an AX snapshot. Noise containers without text are elided (their index is still valid). */
+export function renderAxCompact(snapshot) {
+  const nodes = Array.isArray(snapshot?.nodes) ? snapshot.nodes : [];
+  const lines = [];
+  nodes.forEach((n, i) => {
+    if (!interesting(n)) return;
+    const depth = Number.isInteger(n?.depth) ? Math.max(0, Math.min(16, n.depth)) : 0;
+    lines.push(`${'  '.repeat(depth)}${nodeLine(n, i)}`);
+  });
+  const t = snapshot?.target || {};
+  const head = `# ax snapshot${snapshot?.snapshot_id !== undefined ? ` ${snapshot.snapshot_id}` : ''}${t.bundle_id ? ` app=${t.bundle_id}` : ''} nodes=${nodes.length}${snapshot?.complete === false ? ' (truncated)' : ''}`;
+  return [head, ...lines].join('\n');
+}
+
+function keyOf(n) { return `${n?.role || ''}|${nodeName(n)}|${n?.is_secure ? '' : clip(n?.value)}|${n?.enabled === false ? 0 : 1}${n?.focused ? 'f' : ''}${n?.selected ? 's' : ''}`; }
+
+/** Multiset diff between two snapshots: what appeared / disappeared / changed text. */
+export function diffAx(prevNodes, nextNodes) {
+  const count = new Map();
+  for (const n of prevNodes) count.set(keyOf(n), (count.get(keyOf(n)) || 0) + 1);
+  const added = [];
+  for (const [i, n] of nextNodes.entries()) {
+    const k = keyOf(n); const c = count.get(k) || 0;
+    if (c > 0) count.set(k, c - 1); else if (interesting(n)) added.push(`+ ${nodeLine(n, i)}`);
+  }
+  const removed = [];
+  const left = new Map(count);
+  for (const n of prevNodes) {
+    const k = keyOf(n); const c = left.get(k) || 0;
+    if (c > 0) { left.set(k, c - 1); if (interesting(n)) removed.push(`- ${nodeLine(n, '-').replace('[-] ', '')}`); }
+  }
+  const lines = [...added, ...removed];
+  return { added: added.length, removed: removed.length, unchanged: lines.length === 0,
+    lines: lines.slice(0, MAX_CHANGE_LINES), ...(lines.length > MAX_CHANGE_LINES ? { more: lines.length - MAX_CHANGE_LINES } : {}) };
+}
+
+/** Per-device memory of the latest snapshot, scoped to (connection, session). */
+export class ElementIndex {
+  constructor() { this.byDevice = new Map(); }
+
+  entry(deviceId, conn, sessionId) {
+    const e = this.byDevice.get(deviceId);
+    return e && e.conn === conn && e.sessionId === sessionId ? e : null;
+  }
+
+  /** Map `element: i` actions onto refs from the latest snapshot. Returns new actions. */
+  resolve(actions, deviceId, conn, sessionId) {
+    if (!Array.isArray(actions) || !actions.some(a => a && typeof a === 'object' && Object.hasOwn(a, 'element'))) return actions;
+    const e = this.entry(deviceId, conn, sessionId);
+    return actions.map((a, i) => {
+      if (!a || typeof a !== 'object' || !Object.hasOwn(a, 'element')) return a;
+      if (!Number.isInteger(a.element) || a.element < 0) throw bad(`actions[${i}].element must be a non-negative integer index from the latest ax snapshot`);
+      if (!e) throw bad(`actions[${i}].element: no AX snapshot in this session yet; observe with ax_snapshot or --observe ax first`, 'stale_element_index');
+      if (a.snapshot_id !== undefined && a.snapshot_id !== e.snapshotId) throw bad(`actions[${i}].element refers to snapshot ${a.snapshot_id}, latest is ${e.snapshotId}; re-read the elements`, 'stale_element_index');
+      const ref = e.refs[a.element];
+      if (typeof ref !== 'string' || !ref) throw bad(`actions[${i}].element ${a.element} is not in the latest snapshot (0..${e.refs.length - 1})`, 'stale_element_index');
+      const { element, snapshot_id, ...rest } = a;
+      switch (rest.type) {
+        case 'click': case 'ax_action': {
+          if (rest.type === 'click' && rest.button && rest.button !== 'left') throw bad(`actions[${i}] element click supports the left button only; use ax_action show_menu`);
+          const action = rest.type === 'ax_action' ? (rest.action || 'press') : 'press';
+          return { type: 'ax_action', ref, action, ...(rest.expect ? { expect: rest.expect } : {}) };
+        }
+        case 'type': case 'ax_type':
+          if (typeof rest.text !== 'string' || !rest.text) throw bad(`actions[${i}] element type needs non-empty text`);
+          return { type: 'ax_type', ref, text: rest.text };
+        case 'ax_set_value':
+          if (typeof rest.value !== 'string') throw bad(`actions[${i}] ax_set_value needs value`);
+          return { type: 'ax_set_value', ref, value: rest.value };
+        default:
+          throw bad(`actions[${i}] ${rest.type} does not accept element; use click, type, ax_action or ax_set_value`);
+      }
+    });
+  }
+
+  /** Record the newest snapshot in a result; returns { snapshot, changes } or null. */
+  record(deviceId, conn, sessionId, result) {
+    const snapshot = result?.post_ax_snapshot?.nodes ? result.post_ax_snapshot : result?.ax_snapshot?.nodes ? result.ax_snapshot : null;
+    if (!snapshot) return null;
+    const prev = this.entry(deviceId, conn, sessionId);
+    const nodes = snapshot.nodes;
+    this.byDevice.set(deviceId, { conn, sessionId, snapshotId: snapshot.snapshot_id, refs: nodes.map(n => n?.ref), nodes });
+    return { snapshot, changes: prev ? diffAx(prev.nodes, nodes) : null };
+  }
+
+  forget(deviceId) { this.byDevice.delete(deviceId); }
+}
+
+/** Light gateway-side validation (the Mac validates again). */
+export function validateScreenshotOptions(raw) {
+  if (raw === undefined) return null;
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) return 'screenshot_options must be an object';
+  for (const [k, v] of Object.entries(raw)) {
+    if (k === 'max_edge') { if (!Number.isInteger(v) || v < 320 || v > 1440) return 'screenshot_options.max_edge must be an integer 320..1440'; }
+    else if (k === 'format') { if (!['png', 'jpeg'].includes(v)) return 'screenshot_options.format must be png|jpeg'; }
+    else if (k === 'quality') { if (!Number.isInteger(v) || v < 30 || v > 95) return 'screenshot_options.quality must be an integer 30..95'; }
+    else return `screenshot_options.${k} is not supported`;
+  }
+  return null;
+}
