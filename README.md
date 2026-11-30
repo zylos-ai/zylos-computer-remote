@@ -115,3 +115,10 @@ per paired device, never raw input, clipboard, scene content or reusable handles
 History can guide the next method choice; every entry explicitly denies replay
 and UI-effect verification. See `SKILL.md` for filters, retention, fail-safe
 storage behavior and the mandatory fresh-observation step.
+
+### Display name for manual pairing
+
+Set `COMPUTER_REMOTE_AGENT_NAME` on the gateway to supply the Agent display
+name. New manual pairings receive the optional name in the pairing response
+and on authenticated reconnect. Workspace pairings and older registrations
+with unrecorded pairing sources omit this field.

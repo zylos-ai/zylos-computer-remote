@@ -1,6 +1,6 @@
 // Device lane: the public surface (Caddy /computer-remote/* strips the prefix
 // and proxies here). Serves exactly the cws-connect device gateway paths:
-//   POST /device/v1/pair    {code, public_key, device_name, os_version, client_version} -> {device_id}
+//   POST /device/v1/pair    {code, public_key, device_name, os_version, client_version} -> {device_id, agent_name?}
 //   POST /device/v1/workspace-pair  one-time, device-signed Workspace enrollment
 //   POST /device/v1/unpair  {device_id, ts, sig=ES256("device_id|ts")}                 -> {ok:true}
 //   GET  /device/v1/ws      hello -> auth -> auth_ok, ping/pong, status,
@@ -123,12 +123,12 @@ export function createDeviceLane({ cfg, store, codes, limiter, hub, log, enrollm
     }
     const name = String(body.device_name || '').trim().slice(0, 120) || entry.name || 'Mac';
     const d = store.add({
-      point, name, now: t,
+      point, name, now: t, manual: true,
       osVersion: String(body.os_version || '').slice(0, 200),
       clientVersion: String(body.client_version || '').slice(0, 64),
     });
     log.info(`pair: device ${d.device_id} "${d.name}" key=${keyFingerprint(point)}`);
-    return sendJSON(res, 200, { device_id: d.device_id });
+    return sendJSON(res, 200, { device_id: d.device_id, ...(cfg.manualAgentName ? { agent_name: cfg.manualAgentName } : {}) });
   }
 
   async function workspacePair(req, res, receiptOnly) {
@@ -240,6 +240,7 @@ export function createDeviceLane({ cfg, store, codes, limiter, hub, log, enrollm
       if (Array.isArray(m.displays)) conn.displays = m.displays.slice(0, 8);
       store.touch(d.device_id, t, conn.clientVersion ? { client_version: conn.clientVersion } : {});
       if (!conn.send('auth_ok', {
+        ...(d.pairing_source === 'manual' && cfg.manualAgentName ? { agent_name: cfg.manualAgentName } : {}),
         heartbeat_s: Math.max(1, Math.round(cfg.heartbeatMs / 1000)),
         policy: { max_batch: cfg.maxBatch, call_timeout_s: Math.round(cfg.callTimeoutMs / 1000) },
         capabilities: { screenshot_v1: { max_bytes: 12 << 20 }, transfer_v1: false, file_transfer_v1: { max_file_bytes: 100 * 1024 * 1024, chunk_bytes: 64 * 1024 } },
