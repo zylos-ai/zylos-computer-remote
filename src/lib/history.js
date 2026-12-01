@@ -4,6 +4,7 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { HISTORY_ID, sanitizeHistoryDetails } from './client-history-detail.js';
 import { isDeepStrictEqual } from 'node:util';
 import { actionKinds, resultDiagnostic, safeClientTiming, safeId, safePhaseTiming } from './diagnostics.js';
 
@@ -108,17 +109,19 @@ export function validateHistoryQuery(search) {
   return { ...q, limit };
 }
 
-export function validateClientHistoryQuery(search) {
+export function validateClientHistoryQuery(search, detail = false) {
   const result = {};
   const invalid = () => Object.assign(new Error('Invalid client history query'), { status: 400, code: 'invalid_client_history_query' });
   for (const [key, value] of search) {
-    if (Object.hasOwn(result, key)) throw invalid();
+    if (Object.hasOwn(result, key) || key === 'id' && result.historyId) throw invalid();
     if (key === 'device' && safeId(value)) result.device = value;
-    else if (key === 'app' && safeBundle(value)) result.app = value;
-    else if (key === 'limit' && /^[0-9]{1,2}$/.test(value) && Number(value) >= 1 && Number(value) <= 50) result.limit = Number(value);
+    else if (detail && key === 'id' && HISTORY_ID.test(value)) result.historyId = value;
+    else if (!detail && key === 'app' && safeBundle(value)) result.app = value;
+    else if (!detail && key === 'limit' && /^[0-9]{1,2}$/.test(value) && Number(value) >= 1 && Number(value) <= 50) result.limit = Number(value);
     else throw invalid();
   }
-  return { limit: 20, ...result };
+  if (detail && !result.historyId) throw invalid();
+  return detail ? result : { limit: 20, ...result };
 }
 
 export function sanitizeClientHistory(result, limit, app) {
@@ -130,6 +133,7 @@ export function sanitizeClientHistory(result, limit, app) {
     const apps = [...new Set(row.apps.slice(0, 11).map(safeBundle).filter(Boolean))];
     if (app && !apps.includes(app)) return null;
     rows.push({
+      ...(typeof row.id === 'string' && HISTORY_ID.test(row.id) ? { id: row.id } : {}),
       ts: new Date(row.ts).toISOString(),
       apps,
       actions: row.actions.slice(0, 10).map(action => {
@@ -142,6 +146,13 @@ export function sanitizeClientHistory(result, limit, app) {
     });
   }
   return rows;
+}
+
+export function sanitizeClientHistoryDetail(result, id) {
+  if (result?.call?.id !== id) return null;
+  const calls = sanitizeClientHistory({ status: result.status, calls: [result.call] }, 1);
+  const details = sanitizeHistoryDetails(result.call.details);
+  return calls && details ? { ...calls[0], details } : null;
 }
 
 export class OperationHistory {

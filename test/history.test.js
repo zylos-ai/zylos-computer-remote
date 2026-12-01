@@ -237,8 +237,16 @@ test('client history uses an authenticated read only on a compatible online Mac'
     assert.equal(dev.frames.includes('history.request'), false);
     dev.close();
     await dev.closed;
+    const id = '2026-10-10.0.0123456789abcdef0123456789abcdef';
     await dev.connect({ capabilities: ['client_history_v1'] });
+    const noDetails = await cli(svc, ['client-history-detail', '--id', id]);
+    assert.equal(noDetails.json.code, 'capability_unavailable');
+    assert.equal(dev.frames.includes('history.request'), false);
+    dev.close();
+    await dev.closed;
+    await dev.connect({ capabilities: ['client_history_v1', 'client_history_detail_v1'] });
     let allowed = false;
+    let detailAllowed = false;
     const received = [];
     const ts = '2026-10-10T12:00:00.000Z';
     const app = 'org.example.Editor';
@@ -246,9 +254,21 @@ test('client history uses an authenticated read only on a compatible online Mac'
       const request = JSON.parse(data.toString());
       if (request.type !== 'history.request') return;
       received.push(request);
-      const result = allowed ? { status: 'ok', calls: [
-        { ts, apps: [app, '/private/path'], actions: [{ type: 'act_window', kind: 'paste', text: 'PRIVATE' }], status: 'ok', executed: 1, screenshot: 'PRIVATE' },
-      ] } : { status: 'error', error: { code: 'history_access_denied', message: 'PRIVATE' } };
+      const detail = request.history_id !== undefined;
+      const row = { id, ts, apps: [app, '/private/path'], actions: [{ type: 'act_window', kind: 'paste', text: 'PRIVATE' }],
+        status: 'ok', executed: 1, screenshot: 'PRIVATE' };
+      let result;
+      if (!(detail ? detailAllowed : allowed)) {
+        result = { status: 'error', error: { code: 'history_access_denied', message: 'PRIVATE' } };
+      } else if (detail && request.history_id !== id) {
+        result = { status: 'error', error: { code: 'history_record_not_found' } };
+      } else if (detail) {
+        result = { status: 'ok', call: { ...row, details: { duration_ms: 20,
+          receipts: [{ route: 'semantic', mechanism: 'AXValue', delivery_state: 'sent', secret: 'PRIVATE' }],
+          failure: { code: 'PRIVATE' }, recovery: { disposition: 'observe_again', path: 'PRIVATE' } } } };
+      } else {
+        result = { status: 'ok', calls: [row] };
+      }
       dev.send('history.result', { call_id: request.call_id, ...result });
     });
     const denied = await cli(svc, ['client-history']);
@@ -257,15 +277,29 @@ test('client history uses an authenticated read only on a compatible online Mac'
     allowed = true;
     const reply = await cli(svc, ['client-history', '--app', app, '--limit', '1']);
     assert.equal(reply.code, 0);
-    assert.deepEqual(reply.json.calls, [{ ts, apps: [app], actions: [{ type: 'act_window', kind: 'paste' }], status: 'ok', executed: 1 }]);
+    assert.deepEqual(reply.json.calls, [{ id, ts, apps: [app], actions: [{ type: 'act_window', kind: 'paste' }], status: 'ok', executed: 1 }]);
     assert.equal(reply.json.automatic_replay_allowed, false);
     assert.equal(reply.json.requires_fresh_observation, true);
     assert.equal(received[1].app, app);
     assert.equal(received[1].limit, 1);
+
+    const queryDetails = (ref = id) => cli(svc, ['client-history-detail', '--id', ref]);
+    assert.equal((await queryDetails()).json.code, 'history_access_denied');
+    allowed = false;
+    detailAllowed = true;
+    const detail = await queryDetails();
+    assert.equal(detail.code, 0);
+    assert.equal(detail.json.call.id, id);
+    assert.equal(detail.json.call.details.receipts[0].mechanism, 'AXValue');
+    assert.equal(detail.json.call.details.failure.code, 'unknown');
+    assert.equal(detail.json.call.details.recovery.disposition, 'observe_again');
+    assert.doesNotMatch(detail.stdout, /PRIVATE|private\/path/);
+    assert.equal((await queryDetails(id.replace(/f$/, '0'))).json.status, 404);
+    assert.equal((await queryDetails('../audit')).json.code, 'invalid_client_history_query');
     assert.equal(dev.requests.length, 0);
     assert.equal((await cli(svc, ['history'])).json.calls.length, 0);
     assert.equal((await fetch(svc.agentURL + '/v1/client-history')).status, 401);
-    assert.equal(received.length, 2);
+    assert.equal(received.length, 5);
   } finally {
     dev.close();
     await svc.stop();

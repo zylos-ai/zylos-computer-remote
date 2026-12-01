@@ -1,3 +1,4 @@
+import { CLIENT_HISTORY_DETAIL } from './client-history-detail.js';
 import { CLIENT_HISTORY } from './history.js';
 import { requiredSemanticActionCapabilities } from './semantic-action-contract.js';
 // Device session table + dispatch. Mirrors cws-connect
@@ -167,7 +168,8 @@ export class Hub extends EventEmitter {
   dispatch(deviceId, req, messageType = 'action.request') {
     const conn = this.live(deviceId);
     if (!conn) return Promise.resolve({ error: 'device_offline', dispatch_state: 'not_sent' });
-    if (messageType === 'history.request' && !conn.capabilities.includes(CLIENT_HISTORY)) {
+    if (messageType === 'history.request' && (!conn.capabilities.includes(CLIENT_HISTORY) ||
+      req.history_id !== undefined && !conn.capabilities.includes(CLIENT_HISTORY_DETAIL))) {
       return Promise.resolve({ error: 'capability_unavailable', dispatch_state: 'not_sent' });
     }
     if (messageType === 'diagnostics.request' && !conn.capabilities.includes(UPDATER_DIAGNOSTICS_CAPABILITY)) return Promise.resolve({ error: 'capability_unavailable', dispatch_state: 'not_sent' });
