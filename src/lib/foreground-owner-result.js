@@ -1,6 +1,6 @@
 import {foregroundOwner} from './foreground-owner-contract.js';
 import {keyboardDiagnosticFailure} from './keyboard-diagnostics-result.js';
-import {resultDiagnostic,safeTaskContinuation,safePhaseTiming,safeNativeOutcomes,safeId} from './diagnostics.js';
+import {resultDiagnostic,safeTaskContinuation,safePhaseTiming,safeNativeOutcomes,safeId,safeClientTiming} from './diagnostics.js';
 const bad=()=>{throw Object.assign(new Error('Malformed read-only foreground owner evidence'),{code:'invalid_foreground_owner'});};
 export function foregroundOwnerFailure(raw) {
   // Preserve bounded genuine input/cleanup facts if an unexpected owner payload
@@ -31,6 +31,8 @@ export function sanitizeForegroundOwnerResult(raw,requested=false) {
   if(sample)out.foreground_owner=sample;
   if(status!=='ok')out.error={code:resultDiagnostic(raw).error_code||'internal',message:'Foreground owner evidence unavailable'};
   if(raw.phase_timing_ms)out.phase_timing_ms=safePhaseTiming(raw.phase_timing_ms);
+  const clientTiming = safeClientTiming(raw.diagnostics?.client_timing);
+  if(clientTiming)out.diagnostics={client_timing:clientTiming};
   if(raw.task_continuation)out.task_continuation=safeTaskContinuation(raw.task_continuation);
   if(raw.native_outcomes)out.native_outcomes=safeNativeOutcomes(raw.native_outcomes,{includeBundle:true});
   if(raw.client_state&&typeof raw.client_state.paused==='boolean'&&typeof raw.client_state.stopped==='boolean')

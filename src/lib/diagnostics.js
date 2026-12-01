@@ -7,7 +7,9 @@ const pick = (value, allowed) => allowed.includes(value) ? value : null;
 const MONITOR_REASONS = ['healthy', 'initialising', 'not_started', 'listen_access_unavailable', 'tap_create_failed', 'tap_disabled_timeout', 'tap_disabled_user_input', 'watcher_start_timeout', 'watch_request_failed', 'unknown'];
 const TAP_LOCATIONS = ['annotated_session', 'session', 'unknown'];
 const ACTIONS = ['get_foreground_owner', 'get_app', 'get_window', 'observe_window', 'act_window', 'launch_app', 'screenshot', 'click', 'double_click', 'move', 'drag', 'scroll', 'keypress', 'type', 'paste', 'wait', 'focus_app', 'list_apps', 'list_windows', 'ax_click', 'ax_inspect', 'ax_snapshot', 'ax_action', 'ax_set_value', 'ax_type', 'background_click', 'background_double_click', 'background_move', 'background_drag', 'background_scroll', 'background_keypress', 'background_type'];
-const ERROR_CODES = ['screen_locked', 'user_input_conflict', 'invalid_foreground_owner', 'unsupported_capability', 'invalid_keyboard_diagnostics', 'user_takeover', 'user_takeover_after_delivery', 'background_monitor_unavailable', 'stale_handle', 'stale_observation', 'stale_target', 'cancelled', 'cancelled_after_delivery', 'paused', 'emergency_stop', 'permission_missing', 'app_blocked', 'app_not_granted', 'blocked_by_policy', 'denied_by_user', 'needs_app_grant', 'timeout', 'helper_timeout', 'device_timeout', 'device_offline', 'delivery_uncertain', 'background_focus_restore_failed', 'background_focus_unverified', 'background_action_not_supported', 'background_delivery_disabled', 'background_delivery_unavailable', 'bad_request', 'unsupported_action', 'rate_limited', 'busy', 'capture_failed', 'capture_geometry_mismatch', 'observation_timeout', 'ambiguous_target', 'identity_unavailable', 'inventory_failed', 'internal', 'foreground_disallowed', 'invalid_interaction_policy', 'capability_unavailable', 'not_sent', 'foreground_resource_busy', 'target_identity_required', 'foreground_target_changed', 'native_cleanup_pending', 'native_outcome_capacity', 'secure_field', 'denied', 'invalid_actions', 'invalid_authorization_wait', 'clipboard_conflict', 'clipboard_restore_failed', 'clipboard_unavailable', 'clipboard_format_unsupported', 'clipboard_too_large', 'foreground_receiver_unverified', 'file_chooser_delivery_uncertain', 'file_chooser_unverified', 'file_chooser_foreground_navigation_required', 'file_chooser_foreground_confirmation_required', 'root_not_granted', 'root_not_writable', 'file_access_unavailable', 'file_upload_uncertain', 'upload_commit_uncertain', 'destination_exists', 'hash_mismatch', 'file_access_cancelled', 'file_upload_expired', 'client_not_ready'];
+const ERROR_CODES = ['screen_locked', 'user_input_conflict', 'invalid_foreground_owner', 'unsupported_capability', 'invalid_keyboard_diagnostics', 'user_takeover', 'user_takeover_after_delivery', 'background_monitor_unavailable', 'stale_handle', 'stale_observation', 'stale_target', 'cancelled', 'cancelled_after_delivery', 'paused', 'emergency_stop', 'permission_missing', 'app_blocked', 'app_not_granted', 'blocked_by_policy', 'denied_by_user', 'needs_app_grant', 'timeout', 'helper_timeout', 'device_timeout', 'device_offline', 'delivery_uncertain', 'background_focus_restore_failed', 'background_focus_unverified', 'background_action_not_supported', 'background_delivery_disabled', 'background_delivery_unavailable', 'bad_request', 'unsupported_action', 'rate_limited', 'busy', 'capture_failed', 'capture_geometry_mismatch', 'observation_timeout', 'ambiguous_target', 'identity_unavailable', 'inventory_failed', 'internal', 'foreground_disallowed', 'invalid_interaction_policy', 'capability_unavailable', 'not_sent', 'foreground_resource_busy', 'target_identity_required', 'foreground_target_changed', 'native_cleanup_pending', 'native_outcome_capacity', 'secure_field', 'denied', 'invalid_actions', 'invalid_authorization_wait', 'clipboard_conflict', 'clipboard_restore_failed', 'clipboard_unavailable', 'clipboard_format_unsupported', 'clipboard_too_large', 'foreground_receiver_unverified', 'file_chooser_delivery_uncertain', 'file_chooser_unverified', 'file_chooser_foreground_navigation_required', 'file_chooser_foreground_confirmation_required', 'root_not_granted', 'root_not_writable', 'file_access_unavailable', 'file_upload_uncertain', 'upload_commit_uncertain', 'destination_exists', 'hash_mismatch', 'file_access_cancelled', 'file_upload_expired', 'client_not_ready',
+  'app_not_found', 'ax_windows_unavailable', 'batch_too_large', 'file_access_denied',
+  'pointer_feedback_unavailable', 'postcondition_failed'];
 export const safeId = uuid;
 export function safeVersion(value) { return typeof value === 'string' && /^\d{1,5}\.\d{1,5}\.\d{1,5}(?:[-+][a-zA-Z0-9.-]{1,32})?$/.test(value) ? value : null; }
 export function safeBuild(value) {
@@ -87,6 +89,7 @@ export function safeNativeInputMonitor(value) {
 }
 export function safeCallContext(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const clientTiming = safeClientTiming(value.client_timing);
   const monitor = value.monitor && typeof value.monitor === 'object' && !Array.isArray(value.monitor)
     ? value.monitor : value.takeover;
   const available = monitor?.available ?? monitor?.monitor_available;
@@ -104,7 +107,21 @@ export function safeCallContext(value) {
     monitor_available: typeof available === 'boolean' ? available : null,
     monitor_failure_reason: pick(monitor?.reason ?? monitor?.monitor_failure_reason, MONITOR_REASONS),
     tap_location: pick(monitor?.tap_location, TAP_LOCATIONS),
-    unknown_owner_events: count(value.takeover?.unknown_owner_events) };
+    unknown_owner_events: count(value.takeover?.unknown_owner_events),
+    ...(clientTiming ? { client_timing: clientTiming } : {}) };
+}
+
+function isUtcTimestamp(value) {
+  if (typeof value !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(value)) return false;
+  const time = Date.parse(value);
+  return Number.isFinite(time) && new Date(time).toISOString() === value;
+}
+
+export function safeClientTiming(value) {
+  const { received_at, replied_at, duration_ms } = value ?? {};
+  if (!isUtcTimestamp(received_at) || !isUtcTimestamp(replied_at)
+    || !Number.isSafeInteger(duration_ms) || duration_ms < 0 || duration_ms > 86_400_000) return null;
+  return { received_at, replied_at, duration_ms };
 }
 export function safeRecovery(value) {
   if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
