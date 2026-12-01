@@ -218,44 +218,38 @@ unfamiliar request. The compatibility table lists real gateway entry points;
 it does not promise all native helper methods are exposed. Do not count aliases
 as independent capabilities, or assume all legacy actions now share one router.
 
-## Cross-directory file selection
+## File chooser planning
 
-Use `choose_file` only when the device advertises
-`background_window_file_chooser`. Resolve the named file through its granted
-`root_id` and `relative_path`. If a fresh observation already shows the exact
-file in the standard Open panel, use the ordinary selection and Open stages.
+Use `choose_file` when the device advertises `background_window_file_chooser`
+and the file resolves through a granted `root_id` and `relative_path`.
+Determine the next action from the current picker state, the previous receipt
+and the destination app's observed effect.
 
-The `file_chooser_foreground_navigation_required` result identifies a separate
-foreground step. Verify the no-delivery receipt and current policy first.
+- **Identify the receiver.** Use the app PID, CG window IDs, AX relationships
+  and focus to distinguish a host window, its Open panel and any child dialog.
+  Bind and observe the surface that owns the action. For `choose_file`
+  navigation, the contract uses the enclosing Open panel's exact window.
+  A foreground confirmation acts on the independently proved focused child.
+- **Advance from what the picker shows.** If the requested file is visible,
+  verify its identity and select it. If already exactly selected, Open may be
+  the next stage. If the file is elsewhere, use an available supported
+  navigation route. Before input, confirm current policy allows it and the
+  expected receiver is ready. After input, check the directory or selection
+  before planning the next step. Verify that the destination app received the
+  exact file.
+- **Use the refusal and receipt to recover.** A read-only binding refusal with
+  `delivery_state:"not_sent"` and a continuation that permits progress allows
+  a fresh binding and observation. `file_chooser_foreground_navigation_required`
+  and `file_chooser_foreground_confirmation_required` indicate separate
+  foreground decisions. Follow the current continuation for missing
+  permission, uncertain delivery, unknown cleanup or ambiguous identity.
 
-If the file is in another directory and foreground work is allowed:
-
-1. Identify the actual native Open panel in the AX observation. Bind its own CG
-   window ID with `get_window` using the exact app bundle and PID. The AX
-   identifiers `open-panel` and `GoToWindow` can help identify the two sheets.
-   Keep the Open-panel handle for all subsequent `choose_file` stages.
-2. With the Open panel focused and freshly observed, send one
-   `act_window` foreground `press` for `cmd+shift+g`. Observe the Open panel
-   again and verify its nested Go To sheet and path field.
-3. Use that fresh **Open-panel** observation for `choose_file` to set the
-   path. The application window is the browser parent. The Go To sheet is the
-   foreground receiver for confirming the suggestion. Both have identities
-   distinct from the enclosing Open panel when the OS reports separate windows.
-4. After `set_path` or `file_chooser_foreground_confirmation_required`, bind
-   and observe the exact focused Go To sheet before activating an
-   unambiguous matching full-path suggestion. A foreground Return can activate
-   a visibly selected suggestion. Verify the Go To sheet closed and the exact
-   requested file is present in the resulting Open panel. Key delivery or
-   AXConfirm alone provides no navigation proof.
-5. Obtain a new Open-panel observation before each remaining `choose_file`
-   stage, reading back the exact selection before Open. If navigation already
-   selected the exact file, the next stage can be `submit_open`. Verify the
-   destination app received the file.
-
-When the client explicitly reports a read-only binding refusal with
-`delivery_state:"not_sent"`, use a new Open-panel binding and observation.
-For uncertain delivery, unknown cleanup, missing identity or a blocked
-continuation, follow the returned read-only or authorization instructions.
+For example, in a standard macOS Open panel, foreground Cmd+Shift+G can open a
+Go To child sheet. Reobserve the Open panel for `choose_file` path setting.
+If the focused child shows a selected, unambiguous full-path suggestion,
+foreground Return can activate it. Confirm navigation from the resulting file
+list and selection. AX identifiers such as `open-panel` and `GoToWindow` can
+help identify these surfaces when present.
 
 ## Delivery and effect
 

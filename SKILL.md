@@ -460,10 +460,9 @@ It uses foreground conflict monitoring and never
 falls back from another attempted key route. A successful release receipt is
 not proof that the app acted; observe the result separately.
 
-For cross-directory `choose_file`, follow
-[Cross-directory file selection](references/window-operations.md#cross-directory-file-selection).
-Bind the native Open panel's own CG window for `choose_file`, and use a
-separate exact Go To sheet binding when confirming the matching suggestion.
+For `choose_file`, use the current picker state and receipt to choose the
+next action. See [File chooser planning](references/window-operations.md#file-chooser-planning)
+for exact receiver binding, navigation and recovery.
 
 ## Receipts, refusal and user control
 
