@@ -235,13 +235,13 @@ export function createDeviceLane({ cfg, store, codes, limiter, hub, log, enrollm
       if (m.permissions && typeof m.permissions === 'object') conn.permissions = m.permissions;
       if (m.authorization && typeof m.authorization === 'object') conn.authorization = safeAuthorization(m.authorization);
       if (Array.isArray(m.displays)) conn.displays = m.displays.slice(0, 8);
-      hub.register(conn);
       store.touch(d.device_id, t, conn.clientVersion ? { client_version: conn.clientVersion } : {});
-      conn.send('auth_ok', {
+      if (!conn.send('auth_ok', {
         heartbeat_s: Math.max(1, Math.round(cfg.heartbeatMs / 1000)),
         policy: { max_batch: cfg.maxBatch, call_timeout_s: Math.round(cfg.callTimeoutMs / 1000) },
         capabilities: { screenshot_v1: { max_bytes: 12 << 20 }, transfer_v1: false, file_transfer_v1: { max_file_bytes: 100 * 1024 * 1024, chunk_bytes: 64 * 1024 } },
-      });
+      })) return;
+      hub.register(conn);
       diagnostic(log, 'device_online', { device_id: safeId(d.device_id), client_version: safeVersion(conn.clientVersion), client_build: conn.clientBuild });
       hbTimer = setInterval(() => {
         const n = now();

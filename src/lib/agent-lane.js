@@ -390,6 +390,23 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
           }));
         }
       }
+      if (enrollment && req.method === 'GET' && p === '/v1/workspace-enrollment/wait-online') {
+        const params = new URL(req.url, 'http://x').searchParams;
+        const controller = new AbortController();
+        const cancel = () => controller.abort();
+        res.once('close', cancel);
+        try {
+          const status = await enrollment.waitOnline({
+            connection_id: params.get('connection_id'), request_id: params.get('request_id'),
+          }, controller.signal);
+          if (!controller.signal.aborted) return sendJSON(res, 200, status);
+        } catch (err) {
+          if (!controller.signal.aborted) throw err;
+        } finally {
+          res.off('close', cancel);
+        }
+        return;
+      }
       if (enrollment && req.method === 'POST' && p === '/v1/workspace-enrollment/revoke') {
         return sendJSON(res, 200, enrollment.revoke(await readJSON(req, 4096)));
       }

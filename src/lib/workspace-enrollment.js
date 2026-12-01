@@ -4,6 +4,7 @@ import { CLOSE_UNPAIRED } from './hub.js';
 
 const TICKET_TTL_MS = 5 * 60_000;
 const MAX_PENDING_TICKETS = 128;
+const ONLINE_WAIT_MS = 75_000;
 const UUID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
 const NIL_UUID = '00000000-0000-0000-0000-000000000000';
 const TICKET = /^[A-Za-z0-9_-]{43}$/;
@@ -49,11 +50,13 @@ function signatureValid(point, input) {
 
 /** Owns enrollment tickets in memory and commits a redeemed device and its binding together. */
 export class WorkspaceEnrollment {
-  constructor(store, hub, now = Date.now) {
+  constructor(store, hub, now = Date.now, onlineWaitMs = ONLINE_WAIT_MS) {
     this.store = store;
     this.hub = hub;
     this.now = now;
+    this.onlineWaitMs = Math.min(onlineWaitMs, ONLINE_WAIT_MS);
     this.tickets = new Map();
+    this.waiters = new Set();
   }
 
   pruneTickets(now) {
@@ -66,6 +69,7 @@ export class WorkspaceEnrollment {
     const now = this.now();
     this.pruneTickets(now);
     this.store.pruneWorkspaceEnrollments(now);
+    this.recheckWaiters();
   }
 
   issue(input) {
@@ -117,6 +121,42 @@ export class WorkspaceEnrollment {
     return { state: 'pending', online: false, expires_at: new Date(ticket.expiresAt).toISOString() };
   }
 
+  async waitOnline(input, signal) {
+    signal?.throwIfAborted();
+    const initial = this.status(input);
+    if (initial.online || initial.state === 'revoked') return initial;
+    if (this.waiters.size >= MAX_PENDING_TICKETS) throw refusal(503, 'enrollment_wait_capacity');
+
+    return new Promise((resolve, reject) => {
+      const settle = (error, result) => {
+        clearTimeout(timer);
+        clearTimeout(expiryTimer);
+        signal?.removeEventListener('abort', onAbort);
+        this.waiters.delete(recheck);
+        if (error) reject(error);
+        else resolve(result);
+      };
+      const onAbort = () => settle(signal.reason);
+      const recheck = (timedOut = false) => {
+        try {
+          const current = this.status(input);
+          if (timedOut || current.online || current.state === 'revoked') settle(null, current);
+        } catch (err) {
+          settle(err);
+        }
+      };
+      const timer = setTimeout(() => recheck(true), this.onlineWaitMs);
+      const expiryTimer = initial.state === 'pending'
+        ? setTimeout(recheck, Date.parse(initial.expires_at) - this.now()) : null;
+      this.waiters.add(recheck);
+      signal?.addEventListener('abort', onAbort, { once: true });
+    });
+  }
+
+  recheckWaiters() {
+    for (const recheck of this.waiters) recheck();
+  }
+
   redeem(input) {
     const { connectionId, requestId } = operation(input);
     const current = this.store.workspaceEnrollment(connectionId);
@@ -165,6 +205,7 @@ export class WorkspaceEnrollment {
     if (current?.state !== 'pending' || current.request_id !== requestId) return { discarded: false };
     this.store.expireWorkspaceEnrollment(connectionId, requestId, this.now());
     this.tickets.delete(connectionId);
+    this.recheckWaiters();
     return { discarded: true };
   }
 
@@ -173,6 +214,7 @@ export class WorkspaceEnrollment {
     const deviceId = this.store.revokeWorkspaceEnrollment(connectionId, requestId, this.now());
     this.tickets.delete(connectionId);
     if (deviceId) this.hub.kick(deviceId, CLOSE_UNPAIRED, 'unpaired');
+    else this.recheckWaiters();
     return { revoked: true };
   }
 }

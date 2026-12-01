@@ -51,6 +51,7 @@ async function main() {
   const token = loadOrCreateToken(cfg.dataDir);
 
   const enrollment = new WorkspaceEnrollment(store, hub);
+  hub.on('device-connection-changed', () => enrollment.recheckWaiters());
   const pruneEnrollment = () => {
     try {
       enrollment.prune();

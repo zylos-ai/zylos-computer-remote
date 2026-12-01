@@ -6,6 +6,7 @@ import { requiredSemanticActionCapabilities } from './semantic-action-contract.j
 // action.request / action.result.
 
 import crypto from 'node:crypto';
+import { EventEmitter } from 'node:events';
 import { requiredWindowCapabilities } from './window-actions.js';
 import { diagnostic, safeId, requiredPolicyCapabilities } from './diagnostics.js';
 import { UPDATER_DIAGNOSTICS_CAPABILITY } from './updater-diagnostics.js';
@@ -85,8 +86,9 @@ export class DeviceConn {
   }
 }
 
-export class Hub {
+export class Hub extends EventEmitter {
   constructor(cfg, log) {
+    super();
     this.cfg = cfg;
     this.log = log;
     this.conns = new Map();    // device_id -> DeviceConn
@@ -97,10 +99,14 @@ export class Hub {
     const old = this.conns.get(conn.deviceId);
     this.conns.set(conn.deviceId, conn);
     if (old && old !== conn) old.close(CLOSE_REPLACED, 'replaced by a newer connection');
+    this.emit('device-connection-changed');
   }
 
   unregister(conn) {
-    if (this.conns.get(conn.deviceId) === conn) this.conns.delete(conn.deviceId);
+    if (this.conns.get(conn.deviceId) === conn) {
+      this.conns.delete(conn.deviceId);
+      this.emit('device-connection-changed');
+    }
   }
 
   live(deviceId) {
@@ -113,6 +119,7 @@ export class Hub {
     this.conns.delete(deviceId);
     this.sessions.delete(deviceId);
     if (c) c.close(code, reason);
+    this.emit('device-connection-changed');
   }
 
   /** Returns {id} or {id, rateLimited:true}. */

@@ -48,7 +48,10 @@ WebSocket handshake.
 
 The Agent reads enrollment status with `GET /v1/workspace-enrollment` and the
 connection/request IDs. A paired device is online while it has an authenticated
-socket. `POST /v1/workspace-enrollment/discard` invalidates an exact pending prepare.
+socket. `GET /v1/workspace-enrollment/wait-online` accepts the same IDs and returns
+the same status document. It waits on the authenticated WebSocket event for
+up to 75 seconds and returns the current status on timeout.
+`POST /v1/workspace-enrollment/discard` invalidates an exact pending prepare.
 `POST /v1/workspace-enrollment/revoke` removes the bound device, closes its socket
 and retains the revocation fence for 24 hours, even if prepare has yet to
 arrive. Workspace enrollment rejects invalid tickets independently of other

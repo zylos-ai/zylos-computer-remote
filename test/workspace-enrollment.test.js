@@ -3,6 +3,7 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import { setTimeout as delay } from 'node:timers/promises';
 import { test } from 'node:test';
 import { DeviceStore } from '../src/lib/store.js';
 import { WorkspaceEnrollment } from '../src/lib/workspace-enrollment.js';
@@ -72,6 +73,69 @@ test('Workspace grant enrolls exactly one device and revokes its live session', 
   assert.equal((await postJSON(service.agentURL + api, request, headers)).status, 410);
   const saved = fs.readFileSync(path.join(service.dir, 'devices.json'), 'utf8');
   assert.ok(!saved.includes(ticket) && !service.logs().includes(ticket));
+});
+
+test('authenticated wait-online wakes for the exact signed WebSocket handshake and for revocation', async (t) => {
+  const service = await startService();
+  t.after(async () => {
+    await service.stop();
+    fs.rmSync(service.dir, { recursive: true, force: true });
+  });
+  const headers = { 'X-Computer-Remote-Token': service.token() };
+  const device = new SimDevice({ baseURL: service.deviceURL });
+  const foreign = new SimDevice({ baseURL: service.deviceURL });
+  function waitPath({ connection_id, request_id }) {
+    return api + '/wait-online?' + new URLSearchParams({ connection_id, request_id });
+  }
+  const wait = request => fetch(service.agentURL + waitPath(request), { headers, signal: AbortSignal.timeout(5000) });
+  const request = requestFor(device);
+  const unknown = await wait(request);
+  assert.equal(unknown.status, 404);
+  assert.equal((await unknown.json()).error, 'enrollment_not_found');
+  assert.equal((await fetch(service.agentURL + waitPath(request))).status, 401);
+  assert.equal((await fetch(service.deviceURL + waitPath(request), { headers })).status, 404);
+  const { json: { ticket } } = await postJSON(service.agentURL + api, request, headers);
+  assert.equal((await wait({ ...request, request_id: crypto.randomUUID() })).status, 409);
+
+  const online = wait(request).then(r => r.json());
+  const exchange = service.deviceURL + '/device/v1/workspace-pair';
+  const redeemed = await postJSON(exchange, redemption(device, request, ticket));
+  assert.equal(redeemed.status, 200);
+  device.deviceId = redeemed.json.device_id;
+  assert.equal((await foreign.connect({ deviceId: device.deviceId })).closeCode, 4401);
+  assert.equal(await Promise.race([online, delay(25, 'still waiting')]), 'still waiting');
+  assert.ok((await device.connect()).authOK);
+  const ready = { state: 'paired', device_id: device.deviceId, online: true };
+  assert.deepEqual(await online, ready);
+  assert.deepEqual(await (await wait(request)).json(), ready);
+
+  device.close();
+  await device.closed;
+  const statusURL = service.agentURL + api + '?' + new URLSearchParams({
+    connection_id: request.connection_id, request_id: request.request_id,
+  });
+  assert.equal((await (await fetch(statusURL, { headers })).json()).online, false);
+  const revoked = wait(request).then(r => r.json());
+  await postJSON(service.agentURL + api + '/revoke', { ...request, request_id: crypto.randomUUID() }, headers);
+  assert.deepEqual(await revoked, { state: 'revoked', online: false });
+});
+
+test('wait-online returns current offline or pending status on timeout and releases aborted waits', async (t) => {
+  const directory = fs.mkdtempSync(path.join(os.tmpdir(), 'cr-workspace-enroll-'));
+  t.after(() => fs.rmSync(directory, { recursive: true, force: true }));
+  const enrollment = new WorkspaceEnrollment(new DeviceStore(directory), { live: () => null }, Date.now, 15);
+  const mac = new SimDevice({ baseURL: 'http://127.0.0.1' });
+  const request = requestFor(mac);
+  const { ticket, expires_at } = enrollment.issue(request);
+  assert.deepEqual(await enrollment.waitOnline(request), { state: 'pending', online: false, expires_at });
+  const { device_id } = enrollment.redeem(redemption(mac, request, ticket));
+  assert.deepEqual(await enrollment.waitOnline(request), { state: 'paired', online: false, device_id });
+
+  const controller = new AbortController();
+  const awaiting = enrollment.waitOnline(request, controller.signal);
+  controller.abort();
+  await assert.rejects(awaiting, { name: 'AbortError' });
+  assert.equal(enrollment.waiters.size, 0);
 });
 
 test('expiry, restart and a revoke before preparation cannot reissue a pending grant', (t) => {
