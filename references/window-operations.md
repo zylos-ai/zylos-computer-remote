@@ -231,10 +231,20 @@ change delivery mode or switch APIs automatically. Record action delivery,
 background/cleanup assurance and independently observed UI effect separately.
 Honor Stop, protected app policy and owner-local OS/Keychain authorization.
 
+When a click receipt confirms the input was sent and cleanup completed, and continuation
+permits writes, verify the exact sheet and control again. If the expected
+transition did not occur and the same enabled control advertises `AXPress`,
+an explicit `ax_action` with its fresh reference can be a new step. Verify the
+result and bind any successor window. If a modal appears alongside the main
+window, choose its current PID/window ID from fresh discovery. A `stale_target`
+on the modal calls for read-only re-discovery. The main window ID does not
+authorize input into an unresolved modal.
+
 ## Text and execution planning
 
-Keep three routes distinct: semantic insertion, explicit paste with bounded
-clipboard restoration, and ordinary foreground UI Copy/Paste. A policy allowing
+Keyboard typing, semantic insertion, explicit paste with bounded clipboard
+restoration, and ordinary foreground UI Copy/Paste have different receiver and
+clipboard requirements. A policy allowing
 foreground work does not turn a bound paste into a foreground paste operation.
 No generic foreground paste-with-text action is implied by the window schema.
 
@@ -255,6 +265,16 @@ Never change APIs or escalate after uncertain/partial input merely because the
 field looks unchanged. Keep the resource blocked until concrete recovery evidence
 establishes the earlier outcome; do not replay the consumed action.
 
+For an editor with no AX text field, a fresh exact-window screenshot can show
+an unambiguous caret in the intended field. When foreground interaction is
+allowed, verify the current app, process and window and require
+`foreground_window_text_v1` for exact-window foreground typing. The generic `type` action accepts
+`delivery_mode:"foreground"` together with `bundle_id`, `pid` and `window_id`.
+Set the request's `target_app` to the same bundle ID. These fields apply to the
+generic action. Check the gateway schema before using an unfamiliar field.
+Read back the editor after input and stop at the verified draft when publication
+is outside the task.
+
 Verify complete text after insertion: all paragraphs, newlines, punctuation and
 absence of duplicates. A success receipt does not prove the text arrived or that
 an application processed its input event. Keep application, field and route scope
@@ -267,6 +287,11 @@ setup. A gap after observation can include image processing, transport, model
 reasoning, commentary and scheduling; do not attribute all of it to the client,
 network or model without instrumentation. Do not sum overlapping inclusive phases
 or describe one run as an absolute minimum.
+When supplied, report `diagnostics.client_timing.duration_ms` as client time and
+`gateway_timing_ms.dispatch_roundtrip` as the encompassing round trip. Count the
+calls with timing and count calls lacking timing separately. Client receipt and
+reply wall timestamps aid correlation. For cross-host wall-time subtraction,
+verify the clocks first.
 
 ## Explicit exact-window capture backend
 
