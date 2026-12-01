@@ -218,6 +218,45 @@ unfamiliar request. The compatibility table lists real gateway entry points;
 it does not promise all native helper methods are exposed. Do not count aliases
 as independent capabilities, or assume all legacy actions now share one router.
 
+## Cross-directory file selection
+
+Use `choose_file` only when the device advertises
+`background_window_file_chooser`. Resolve the named file through its granted
+`root_id` and `relative_path`. If a fresh observation already shows the exact
+file in the standard Open panel, use the ordinary selection and Open stages.
+
+The `file_chooser_foreground_navigation_required` result identifies a separate
+foreground step. Verify the no-delivery receipt and current policy first.
+
+If the file is in another directory and foreground work is allowed:
+
+1. Identify the actual native Open panel in the AX observation. Bind its own CG
+   window ID with `get_window` using the exact app bundle and PID. The AX
+   identifiers `open-panel` and `GoToWindow` can help identify the two sheets.
+   Keep the Open-panel handle for all subsequent `choose_file` stages.
+2. With the Open panel focused and freshly observed, send one
+   `act_window` foreground `press` for `cmd+shift+g`. Observe the Open panel
+   again and verify its nested Go To sheet and path field.
+3. Use that fresh **Open-panel** observation for `choose_file` to set the
+   path. The application window is the browser parent. The Go To sheet is the
+   foreground receiver for confirming the suggestion. Both have identities
+   distinct from the enclosing Open panel when the OS reports separate windows.
+4. After `set_path` or `file_chooser_foreground_confirmation_required`, bind
+   and observe the exact focused Go To sheet before activating an
+   unambiguous matching full-path suggestion. A foreground Return can activate
+   a visibly selected suggestion. Verify the Go To sheet closed and the exact
+   requested file is present in the resulting Open panel. Key delivery or
+   AXConfirm alone provides no navigation proof.
+5. Obtain a new Open-panel observation before each remaining `choose_file`
+   stage, reading back the exact selection before Open. If navigation already
+   selected the exact file, the next stage can be `submit_open`. Verify the
+   destination app received the file.
+
+When the client explicitly reports a read-only binding refusal with
+`delivery_state:"not_sent"`, use a new Open-panel binding and observation.
+For uncertain delivery, unknown cleanup, missing identity or a blocked
+continuation, follow the returned read-only or authorization instructions.
+
 ## Delivery and effect
 
 Read `mechanism`, `transaction.route` and the available native/AX diagnostics.

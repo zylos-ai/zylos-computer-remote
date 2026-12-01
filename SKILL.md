@@ -460,25 +460,10 @@ It uses foreground conflict monitoring and never
 falls back from another attempted key route. A successful release receipt is
 not proof that the app acted; observe the result separately.
 
-For `choose_file`, a `file_chooser_foreground_navigation_required` refusal is
-confirmed zero input. Do not repeat the chooser against the same scene. If the
-current policy permits foreground work, explicitly focus the proven target,
-observe it afresh, and plan a separate bound `press` for `cmd+shift+g` with
-`delivery_mode:"foreground"`. Confirm that the standard navigation sheet actually opened, then
-observe and plan the next NEW chooser stage. Preserve the user's newer foreground
-choice and restore the previous app only after fresh admission. The chooser never
-posts global navigation keys beneath a background action, and an anonymous child
-dialog is not sufficient authority to type a path. A task constraint that
-forbids activation still requires deferring incompatible foreground work. This is not an automatic retry or activation sequence.
-
-An already exact GoTo path can return
-`file_chooser_foreground_confirmation_required` with zero input. Prepare the
-foreground explicitly, observe afresh, and separately activate the observed
-matching full-path suggestion; verify the resulting file list before continuing.
-AXConfirm can merely end editing, and Return did not navigate in live validation.
-Do not replay either input or infer navigation from its receipt. If a file is
-already visibly selected but complete path metadata is unavailable, diagnose the
-read-only scene rather than reopening GoTo or accepting a basename match.
+For cross-directory `choose_file`, follow
+[Cross-directory file selection](references/window-operations.md#cross-directory-file-selection).
+Bind the native Open panel's own CG window for `choose_file`, and use a
+separate exact Go To sheet binding when confirming the matching suggestion.
 
 ## Receipts, refusal and user control
 
