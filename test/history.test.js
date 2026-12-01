@@ -68,12 +68,15 @@ test('history reconstructs strict non-content schema and never grants effect/rep
     result: { status: 'error', effect_verified: true, automatic_replay_allowed: true, call_id: crypto.randomUUID(), session_id: crypto.randomUUID(),
       error: { code: 'delivery_uncertain', message: secret, details: { path: secret, geometry: { x: 10 } } }, task_hint: secret,
       action_results: [{ type: 'act_window', route: secret, mechanism: secret, text: secret, title: secret, execution: { events_posted: 2, delivery_state: 'uncertain', cleanup: { completed: false } } }],
-      screenshot: { b64: secret }, phase_timing_ms: { execution: 5, total: 9, secret }, gateway_timing_ms: { dispatch_roundtrip: 10, secret } } });
+      screenshot: { b64: secret }, phase_timing_ms: { execution: 5, total: 9, secret }, gateway_timing_ms: { dispatch_roundtrip: 10, secret },
+      diagnostics: { client_timing: { received_at: '2026-01-01T00:00:00.000Z', replied_at: '2026-01-01T00:00:00.008Z', duration_ms: 8, secret } } } });
   assert.doesNotMatch(JSON.stringify(r), new RegExp(secret));
   assert.equal(r.effect_verified,false); assert.equal(r.automatic_replay_allowed,false); assert.equal(r.requires_fresh_observation,true);
   assert.equal(r.receipts[0].route,null); assert.equal(r.receipts[0].cleanup_completed,false);
+  assert.deepEqual(r.client_timing, { received_at: '2026-01-01T00:00:00.000Z', replied_at: '2026-01-01T00:00:00.008Z', duration_ms: 8 });
   assert.equal(r.actions[0].action,'paste'); assert.deepEqual(r.actions[1],{type:'keypress'}); assert.equal(r.interaction_policy,'background_only');
   const typed = record(); assert.equal(typed.actions[0].delivery_mode,'foreground'); assert.equal(typed.receipts[0].mechanism,'CGEventUnicode');
+  assert.equal(typed.client_timing, undefined);
 });
 
 test('history remembers explicit bound key route without storing key names or binding tokens', () => {

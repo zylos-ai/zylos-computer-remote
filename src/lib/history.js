@@ -5,7 +5,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
-import { actionKinds, resultDiagnostic, safeId, safePhaseTiming } from './diagnostics.js';
+import { actionKinds, resultDiagnostic, safeClientTiming, safeId, safePhaseTiming } from './diagnostics.js';
 
 export const HISTORY_LIMITS = Object.freeze({ perDevice: 1000, global: 4000, bytes: 8 * 1024 * 1024, ttlMs: 30 * 24 * 60 * 60 * 1000, query: 100 });
 const STATUSES = ['ok', 'error', 'paused', 'blocked_by_policy', 'denied_by_user', 'needs_app_grant', 'unknown'];
@@ -51,6 +51,7 @@ const timing = value => value && typeof value === 'object' && !Array.isArray(val
   ['validation','dispatch_roundtrip','result_processing','total'].filter(key => Number.isFinite(value[key]) && value[key] >= 0 && value[key] <= 86_400_000).map(key => [key,value[key]])) : null;
 const safeError = value => resultDiagnostic({ status: 'error', error: { code: value } }).error_code;
 function clean(record) {
+  const clientTiming = safeClientTiming(record?.client_timing);
   return { history_id: safeId(record?.history_id), call_id: safeId(record?.call_id), session_id: safeId(record?.session_id), device_id: safeId(record?.device_id),
     recorded_at_ms: Number.isSafeInteger(record?.recorded_at_ms) && record.recorded_at_ms >= 0 ? record.recorded_at_ms : null,
     app_bundles: [...new Set((Array.isArray(record?.app_bundles) ? record.app_bundles : []).slice(0, 32).map(safeBundle).filter(Boolean))].slice(0,11),
@@ -60,6 +61,7 @@ function clean(record) {
     receipts: (Array.isArray(record?.receipts) ? record.receipts : []).slice(0, 10).map(r => ({ type: pick(r?.type, TYPES) || 'unknown', route: pick(r?.route, ROUTES), mechanism: pick(r?.mechanism, MECHANISMS), delivery_state: pick(r?.delivery_state, DELIVERY), events_posted: count(r?.events_posted), ax_actions_attempted: count(r?.ax_actions_attempted), cleanup_completed: flag(r?.cleanup_completed) })),
     delivery_state: pick(record?.delivery_state, DELIVERY), cleanup_completed: flag(record?.cleanup_completed),
     phase_timing_ms: safePhaseTiming(record?.phase_timing_ms), gateway_timing_ms: timing(record?.gateway_timing_ms),
+    ...(clientTiming ? { client_timing: clientTiming } : {}),
     ...(context(record?.verification_context) ? { verification_context: context(record.verification_context) } : {}),
     ...(feedback(record?.effect_feedback) ? { effect_feedback: feedback(record.effect_feedback) } : {}),
     effect_verified: feedback(record?.effect_feedback)?.verdict === 'verified', automatic_replay_allowed: false, requires_fresh_observation: true };
@@ -70,7 +72,8 @@ export function historyRecord({ deviceId, actions, result, app, policy, verifica
     app_bundles: [app, ...(Array.isArray(actions) ? actions : []).slice(0, 10).map(a => a?.bundle_id), result?.window_handle?.target?.bundle_id, result?.observation?.target?.bundle_id, ...(Array.isArray(result?.action_results) ? result.action_results : []).slice(0,10).flatMap(r => [r?.target?.bundle_id, addressedSemanticBundle(r)])].filter(Boolean), interaction_policy: policy, actions: actionKinds(actions).map((a,i) => ({ ...(actions?.[i]?.type?.startsWith('file_') && TYPES.includes(actions[i].type) ? {type:actions[i].type,...(actions[i].type==='file_upload'?{operation:actions[i].operation}:{})} : a), ...(a.type === 'type' && ['auto','foreground'].includes(actions?.[i]?.delivery_mode) ? { delivery_mode: actions[i].delivery_mode } : {}), ...(a.type === 'act_window' && ['press','paste'].includes(a.action) && ['auto','foreground'].includes(actions?.[i]?.action?.delivery_mode) ? { delivery_mode: actions[i].action.delivery_mode } : {}) })),
     status: d.status, error_code: d.error_code, executed: d.executed, receipts: d.receipts,
     delivery_state: result?.execution?.delivery_state ?? result?.delivery_state,
-    cleanup_completed: result?.execution?.cleanup?.completed, phase_timing_ms: result?.phase_timing_ms, gateway_timing_ms: result?.gateway_timing_ms });
+    cleanup_completed: result?.execution?.cleanup?.completed, phase_timing_ms: result?.phase_timing_ms, gateway_timing_ms: result?.gateway_timing_ms,
+    client_timing: d.diagnostics?.client_timing });
 }
 
 // Paired-client metadata for exact-app lookup only. Never persist the native

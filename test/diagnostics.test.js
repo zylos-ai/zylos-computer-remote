@@ -53,6 +53,24 @@ test('diagnostic allowlists reject payloads and log injection', () => {
   assert.doesNotMatch(JSON.stringify(resultDiagnostic({ error: null, action_results: [null, 3, [], 'secret'] })), /secret/);
 });
 
+test('diagnostics preserve known desktop failure codes without storing messages', () => {
+  const codes = ['app_not_found', 'ax_windows_unavailable', 'batch_too_large', 'file_access_denied',
+    'pointer_feedback_unavailable', 'postcondition_failed'];
+  for (const code of codes) {
+    const result = resultDiagnostic({ status: 'error', error: { code, message: 'private window or path' } });
+    assert.equal(result.error_code, code);
+    assert.doesNotMatch(JSON.stringify(result), /private window or path/);
+  }
+});
+
+test('diagnostics keep bounded client timing despite wall clock adjustments', () => {
+  const clientTiming = { received_at: '2026-01-01T00:00:01.000Z', replied_at: '2026-01-01T00:00:00.000Z', duration_ms: 8 };
+  const record = timing => resultDiagnostic({ diagnostics: { client_timing: timing } }).diagnostics;
+  assert.deepEqual(record({ ...clientTiming, private_text: 'secret' }).client_timing, clientTiming);
+  assert.equal(record({ ...clientTiming, duration_ms: -1 }).client_timing, undefined);
+  assert.equal(record({ ...clientTiming, replied_at: '2026-02-30T00:00:00.000Z' }).client_timing, undefined);
+});
+
 test('CLI has one preferred policy and rejects removed alternatives', () => {
   assert.equal(actParams('[{"type":"screenshot"}]', {}).params.interaction_policy, 'background_preferred');
   assert.equal(actParams('[{"type":"focus_app","bundle_id":"test.app"}]', {}).params.interaction_policy, 'background_preferred');
