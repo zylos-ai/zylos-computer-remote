@@ -1,6 +1,7 @@
 // Device lane: the public surface (Caddy /computer-remote/* strips the prefix
 // and proxies here). Serves exactly the cws-connect device gateway paths:
 //   POST /device/v1/pair    {code, public_key, device_name, os_version, client_version} -> {device_id}
+//   POST /device/v1/workspace-pair  one-time, device-signed Workspace enrollment
 //   POST /device/v1/unpair  {device_id, ts, sig=ES256("device_id|ts")}                 -> {ok:true}
 //   GET  /device/v1/ws      hello -> auth -> auth_ok, ping/pong, status,
 //                           action.request/action.result, session.event, session.end
@@ -14,6 +15,8 @@ import { DeviceConn, CLOSE_UNAUTHORIZED, CLOSE_UNPAIRED, CLOSE_HEARTBEAT_TIMEOUT
 import { diagnostic, safeId, safeVersion, safeBuild, safeCallContext } from './diagnostics.js';
 
 const PATH_PAIR = '/device/v1/pair';
+const PATH_WORKSPACE_PAIR = '/device/v1/workspace-pair';
+const PATH_WORKSPACE_RECEIPT = '/device/v1/workspace-pair/receipt';
 const PATH_UNPAIR = '/device/v1/unpair';
 const PATH_WS = '/device/v1/ws';
 const MAX_FRAME = 16 << 20;
@@ -84,11 +87,14 @@ function withinSkew(ts, now, skewMs) {
   return Number.isInteger(ts) && Math.abs(now - ts * 1000) <= skewMs;
 }
 
-export function createDeviceLane({ cfg, store, codes, limiter, hub, log, now = Date.now }) {
+export function createDeviceLane({ cfg, store, codes, limiter, hub, log, enrollment, now = Date.now }) {
   const server = http.createServer(async (req, res) => {
     const p = pathOf(req);
     try {
       if (p === PATH_PAIR && req.method === 'POST') return await pair(req, res);
+      if (req.method === 'POST' && enrollment && (p === PATH_WORKSPACE_PAIR || p === PATH_WORKSPACE_RECEIPT)) {
+        return await workspacePair(req, res, p === PATH_WORKSPACE_RECEIPT);
+      }
       if (p === PATH_UNPAIR && req.method === 'POST') return await unpair(req, res);
       if (p === PATH_WS) return sendJSON(res, 426, { error: 'upgrade_required' });
       return sendJSON(res, 404, { error: 'not_found' });
@@ -125,6 +131,14 @@ export function createDeviceLane({ cfg, store, codes, limiter, hub, log, now = D
     return sendJSON(res, 200, { device_id: d.device_id });
   }
 
+  async function workspacePair(req, res, receiptOnly) {
+    const body = await readJSON(req, 4096);
+    // Workspace uses a 256-bit ticket and bound device proof. Failure quotas
+    // for short manual codes would let unrelated callers block valid grants.
+    const result = receiptOnly ? enrollment.receipt(body) : enrollment.redeem(body);
+    return sendJSON(res, 200, result);
+  }
+
   async function unpair(req, res) {
     const body = await readJSON(req, MAX_BODY);
     const d = typeof body.device_id === 'string' ? store.get(body.device_id) : null;
@@ -133,7 +147,7 @@ export function createDeviceLane({ cfg, store, codes, limiter, hub, log, now = D
         || !verifyDeviceSignature(Buffer.from(d.public_key, 'base64'), unpairMessage(body.device_id, body.ts), body.sig)) {
       return sendJSON(res, 401, { error: 'unauthorized' });
     }
-    store.remove(d.device_id);
+    store.remove(d.device_id, t);
     hub.kick(d.device_id, CLOSE_UNPAIRED, 'unpaired');
     log.info(`unpair: device ${d.device_id} unpaired itself`);
     return sendJSON(res, 200, { ok: true });
@@ -182,6 +196,9 @@ export function createDeviceLane({ cfg, store, codes, limiter, hub, log, now = D
         case 'file.result':
           hub.deliver(conn, m, 'file.result');
           break;
+        case 'history.result':
+          hub.deliver(conn, m, 'history.result');
+          break;
         case 'diagnostics.result':
           hub.deliver(conn, m, 'diagnostics.result');
           break;
@@ -221,13 +238,13 @@ export function createDeviceLane({ cfg, store, codes, limiter, hub, log, now = D
       if (m.permissions && typeof m.permissions === 'object') conn.permissions = m.permissions;
       if (m.authorization && typeof m.authorization === 'object') conn.authorization = safeAuthorization(m.authorization);
       if (Array.isArray(m.displays)) conn.displays = m.displays.slice(0, 8);
-      hub.register(conn);
       store.touch(d.device_id, t, conn.clientVersion ? { client_version: conn.clientVersion } : {});
-      conn.send('auth_ok', {
+      if (!conn.send('auth_ok', {
         heartbeat_s: Math.max(1, Math.round(cfg.heartbeatMs / 1000)),
         policy: { max_batch: cfg.maxBatch, call_timeout_s: Math.round(cfg.callTimeoutMs / 1000) },
         capabilities: { screenshot_v1: { max_bytes: 12 << 20 }, transfer_v1: false, file_transfer_v1: { max_file_bytes: 100 * 1024 * 1024, chunk_bytes: 64 * 1024 } },
-      });
+      })) return;
+      hub.register(conn);
       diagnostic(log, 'device_online', { device_id: safeId(d.device_id), client_version: safeVersion(conn.clientVersion), client_build: conn.clientBuild });
       hbTimer = setInterval(() => {
         const n = now();

@@ -68,12 +68,15 @@ test('history reconstructs strict non-content schema and never grants effect/rep
     result: { status: 'error', effect_verified: true, automatic_replay_allowed: true, call_id: crypto.randomUUID(), session_id: crypto.randomUUID(),
       error: { code: 'delivery_uncertain', message: secret, details: { path: secret, geometry: { x: 10 } } }, task_hint: secret,
       action_results: [{ type: 'act_window', route: secret, mechanism: secret, text: secret, title: secret, execution: { events_posted: 2, delivery_state: 'uncertain', cleanup: { completed: false } } }],
-      screenshot: { b64: secret }, phase_timing_ms: { execution: 5, total: 9, secret }, gateway_timing_ms: { dispatch_roundtrip: 10, secret } } });
+      screenshot: { b64: secret }, phase_timing_ms: { execution: 5, total: 9, secret }, gateway_timing_ms: { dispatch_roundtrip: 10, secret },
+      diagnostics: { client_timing: { received_at: '2026-01-01T00:00:00.000Z', replied_at: '2026-01-01T00:00:00.008Z', duration_ms: 8, secret } } } });
   assert.doesNotMatch(JSON.stringify(r), new RegExp(secret));
   assert.equal(r.effect_verified,false); assert.equal(r.automatic_replay_allowed,false); assert.equal(r.requires_fresh_observation,true);
   assert.equal(r.receipts[0].route,null); assert.equal(r.receipts[0].cleanup_completed,false);
+  assert.deepEqual(r.client_timing, { received_at: '2026-01-01T00:00:00.000Z', replied_at: '2026-01-01T00:00:00.008Z', duration_ms: 8 });
   assert.equal(r.actions[0].action,'paste'); assert.deepEqual(r.actions[1],{type:'keypress'}); assert.equal(r.interaction_policy,'background_only');
   const typed = record(); assert.equal(typed.actions[0].delivery_mode,'foreground'); assert.equal(typed.receipts[0].mechanism,'CGEventUnicode');
+  assert.equal(typed.client_timing, undefined);
 });
 
 test('history remembers explicit bound key route without storing key names or binding tokens', () => {
@@ -221,4 +224,85 @@ test('logical failed upload is retained without file authority or payload fields
   const history=await cli(svc,['history','--device',dev.deviceId,'--action','file_upload','--status','error']);assert.equal(history.json.calls.length,1);
   assert.deepEqual(history.json.calls[0].actions,[{type:'file_upload',operation:'begin'}]);assert.equal(history.json.calls[0].error_code,'root_not_writable');assert.doesNotMatch(JSON.stringify(history.json.calls),/SECRET|root-secret|root_id|relative_path|sha256|upload_id/);
  }finally{dev.close();await svc.stop();}
+});
+
+test('client history uses an authenticated read only on a compatible online Mac', async () => {
+  const svc = await startService();
+  const dev = new SimDevice({ baseURL: svc.deviceURL });
+  try {
+    await dev.pair((await cli(svc, ['pair-code'])).json.code);
+    await dev.connect();
+    const unsupported = await cli(svc, ['client-history']);
+    assert.equal(unsupported.json.code, 'capability_unavailable');
+    assert.equal(dev.frames.includes('history.request'), false);
+    dev.close();
+    await dev.closed;
+    const id = '2026-10-10.0.0123456789abcdef0123456789abcdef';
+    await dev.connect({ capabilities: ['client_history_v1'] });
+    const noDetails = await cli(svc, ['client-history-detail', '--id', id]);
+    assert.equal(noDetails.json.code, 'capability_unavailable');
+    assert.equal(dev.frames.includes('history.request'), false);
+    dev.close();
+    await dev.closed;
+    await dev.connect({ capabilities: ['client_history_v1', 'client_history_detail_v1'] });
+    let allowed = false;
+    let detailAllowed = false;
+    const received = [];
+    const ts = '2026-10-10T12:00:00.000Z';
+    const app = 'org.example.Editor';
+    dev.ws.on('message', data => {
+      const request = JSON.parse(data.toString());
+      if (request.type !== 'history.request') return;
+      received.push(request);
+      const detail = request.history_id !== undefined;
+      const row = { id, ts, apps: [app, '/private/path'], actions: [{ type: 'act_window', kind: 'paste', text: 'PRIVATE' }],
+        status: 'ok', executed: 1, screenshot: 'PRIVATE' };
+      let result;
+      if (!(detail ? detailAllowed : allowed)) {
+        result = { status: 'error', error: { code: 'history_access_denied', message: 'PRIVATE' } };
+      } else if (detail && request.history_id !== id) {
+        result = { status: 'error', error: { code: 'history_record_not_found' } };
+      } else if (detail) {
+        result = { status: 'ok', call: { ...row, details: { duration_ms: 20,
+          receipts: [{ route: 'semantic', mechanism: 'AXValue', delivery_state: 'sent', secret: 'PRIVATE' }],
+          failure: { code: 'PRIVATE' }, recovery: { disposition: 'observe_again', path: 'PRIVATE' } } } };
+      } else {
+        result = { status: 'ok', calls: [row] };
+      }
+      dev.send('history.result', { call_id: request.call_id, ...result });
+    });
+    const denied = await cli(svc, ['client-history']);
+    assert.equal(denied.json.code, 'history_access_denied');
+    assert.doesNotMatch(JSON.stringify(denied.json), /PRIVATE/);
+    allowed = true;
+    const reply = await cli(svc, ['client-history', '--app', app, '--limit', '1']);
+    assert.equal(reply.code, 0);
+    assert.deepEqual(reply.json.calls, [{ id, ts, apps: [app], actions: [{ type: 'act_window', kind: 'paste' }], status: 'ok', executed: 1 }]);
+    assert.equal(reply.json.automatic_replay_allowed, false);
+    assert.equal(reply.json.requires_fresh_observation, true);
+    assert.equal(received[1].app, app);
+    assert.equal(received[1].limit, 1);
+
+    const queryDetails = (ref = id) => cli(svc, ['client-history-detail', '--id', ref]);
+    assert.equal((await queryDetails()).json.code, 'history_access_denied');
+    allowed = false;
+    detailAllowed = true;
+    const detail = await queryDetails();
+    assert.equal(detail.code, 0);
+    assert.equal(detail.json.call.id, id);
+    assert.equal(detail.json.call.details.receipts[0].mechanism, 'AXValue');
+    assert.equal(detail.json.call.details.failure.code, 'unknown');
+    assert.equal(detail.json.call.details.recovery.disposition, 'observe_again');
+    assert.doesNotMatch(detail.stdout, /PRIVATE|private\/path/);
+    assert.equal((await queryDetails(id.replace(/f$/, '0'))).json.status, 404);
+    assert.equal((await queryDetails('../audit')).json.code, 'invalid_client_history_query');
+    assert.equal(dev.requests.length, 0);
+    assert.equal((await cli(svc, ['history'])).json.calls.length, 0);
+    assert.equal((await fetch(svc.agentURL + '/v1/client-history')).status, 401);
+    assert.equal(received.length, 5);
+  } finally {
+    dev.close();
+    await svc.stop();
+    fs.rmSync(svc.dir, { recursive: true, force: true });
+  }
 });

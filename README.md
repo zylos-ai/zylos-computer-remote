@@ -1,8 +1,7 @@
 # zylos-computer-remote
 
 Direct device gateway for the **Coco Computer Use** macOS menu-bar client
-(`coco-computer-use-mac`). The Mac connects straight to this Zylos host — no
-cws-connect, no workspace — and the local agent drives it with
+(`coco-computer-use-mac`). The Mac sends device traffic directly to this Zylos host, and the local agent drives it with
 `scripts/computer.js` (screenshot / click / type / keys / apps).
 
 ```
@@ -24,6 +23,41 @@ session idle 10 min.
 State is a JSON file (`~/zylos/components/computer-remote/devices.json`, 0600).
 Pairing codes are in memory only (SHA-256), one-shot, 10 min TTL; bad codes
 are limited to 10 per client IP and 50 overall per 10 min.
+
+
+## Workspace device enrollment
+
+The authenticated loopback Agent lane issues a five-minute ticket with
+`POST /v1/workspace-enrollment` for a connection UUID, prepare request UUID,
+device name, and canonical base64 P-256 SPKI public key. An equivalent repeated
+prepare returns the same live ticket. Tickets stay in memory. Expiry, discard,
+or restart requires a new connection UUID for a pending grant. Remote retires
+expired tickets and retains their records as fences against delayed prepares
+for 24 hours. The Agent rechecks the current Workspace operation before
+requesting a ticket.
+
+The desktop redeems the ticket through `POST /device/v1/workspace-pair`. It signs the
+following UTF-8 fields joined by LF, with no trailing LF: the constant
+`openmax-desktop-enrollment-v1`, connection ID, request ID, ticket, and public key.
+The signature is DER ECDSA P-256 with SHA-256, encoded as standard base64. Successful
+redemption consumes the ticket and persists the device and its Workspace binding
+together. If the redeem response is lost, the same signed request can read the
+committed device ID at `POST /device/v1/workspace-pair/receipt` until ticket expiry.
+This receipt cannot create another device. The desktop then uses the normal signed
+WebSocket handshake.
+
+The Agent reads enrollment status with `GET /v1/workspace-enrollment` and the
+connection/request IDs. A paired device is online while it has an authenticated
+socket. `GET /v1/workspace-enrollment/wait-online` accepts the same IDs and returns
+the same status document. It waits on the authenticated WebSocket event for
+up to 75 seconds and returns the current status on timeout.
+`POST /v1/workspace-enrollment/discard` invalidates an exact pending prepare.
+`POST /v1/workspace-enrollment/revoke` removes the bound device, closes its socket
+and retains the revocation fence for 24 hours, even if prepare has yet to
+arrive. Workspace enrollment rejects invalid tickets independently of other
+grants. Manual pairing codes keep their separate failure limits.
+
+## Usage and tests
 
 See `SKILL.md` for agent usage. Tests: `npm test` (JS simulated device +
 cws-connect Go `cmd/fake-device`, built from `feat/computer-use-device-gateway`;

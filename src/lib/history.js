@@ -4,9 +4,11 @@
 import fs from 'node:fs';
 import path from 'node:path';
 import crypto from 'node:crypto';
+import { HISTORY_ID, sanitizeHistoryDetails } from './client-history-detail.js';
 import { isDeepStrictEqual } from 'node:util';
-import { actionKinds, resultDiagnostic, safeId, safePhaseTiming } from './diagnostics.js';
+import { actionKinds, resultDiagnostic, safeClientTiming, safeId, safePhaseTiming } from './diagnostics.js';
 
+export const CLIENT_HISTORY = 'client_history_v1';
 export const HISTORY_LIMITS = Object.freeze({ perDevice: 1000, global: 4000, bytes: 8 * 1024 * 1024, ttlMs: 30 * 24 * 60 * 60 * 1000, query: 100 });
 const STATUSES = ['ok', 'error', 'paused', 'blocked_by_policy', 'denied_by_user', 'needs_app_grant', 'unknown'];
 const TYPES = ['get_foreground_owner','get_app','get_window','observe_window','act_window','launch_app','screenshot','click','double_click','move','drag','scroll','keypress','type','paste','wait','focus_app','list_apps','list_windows','ax_click','ax_inspect','ax_snapshot','ax_action','ax_set_value','ax_type','background_click','background_double_click','background_move','background_drag','background_scroll','background_keypress','background_type','file_roots','file_list','file_stat','file_upload'];
@@ -51,6 +53,7 @@ const timing = value => value && typeof value === 'object' && !Array.isArray(val
   ['validation','dispatch_roundtrip','result_processing','total'].filter(key => Number.isFinite(value[key]) && value[key] >= 0 && value[key] <= 86_400_000).map(key => [key,value[key]])) : null;
 const safeError = value => resultDiagnostic({ status: 'error', error: { code: value } }).error_code;
 function clean(record) {
+  const clientTiming = safeClientTiming(record?.client_timing);
   return { history_id: safeId(record?.history_id), call_id: safeId(record?.call_id), session_id: safeId(record?.session_id), device_id: safeId(record?.device_id),
     recorded_at_ms: Number.isSafeInteger(record?.recorded_at_ms) && record.recorded_at_ms >= 0 ? record.recorded_at_ms : null,
     app_bundles: [...new Set((Array.isArray(record?.app_bundles) ? record.app_bundles : []).slice(0, 32).map(safeBundle).filter(Boolean))].slice(0,11),
@@ -60,6 +63,7 @@ function clean(record) {
     receipts: (Array.isArray(record?.receipts) ? record.receipts : []).slice(0, 10).map(r => ({ type: pick(r?.type, TYPES) || 'unknown', route: pick(r?.route, ROUTES), mechanism: pick(r?.mechanism, MECHANISMS), delivery_state: pick(r?.delivery_state, DELIVERY), events_posted: count(r?.events_posted), ax_actions_attempted: count(r?.ax_actions_attempted), cleanup_completed: flag(r?.cleanup_completed) })),
     delivery_state: pick(record?.delivery_state, DELIVERY), cleanup_completed: flag(record?.cleanup_completed),
     phase_timing_ms: safePhaseTiming(record?.phase_timing_ms), gateway_timing_ms: timing(record?.gateway_timing_ms),
+    ...(clientTiming ? { client_timing: clientTiming } : {}),
     ...(context(record?.verification_context) ? { verification_context: context(record.verification_context) } : {}),
     ...(feedback(record?.effect_feedback) ? { effect_feedback: feedback(record.effect_feedback) } : {}),
     effect_verified: feedback(record?.effect_feedback)?.verdict === 'verified', automatic_replay_allowed: false, requires_fresh_observation: true };
@@ -70,7 +74,8 @@ export function historyRecord({ deviceId, actions, result, app, policy, verifica
     app_bundles: [app, ...(Array.isArray(actions) ? actions : []).slice(0, 10).map(a => a?.bundle_id), result?.window_handle?.target?.bundle_id, result?.observation?.target?.bundle_id, ...(Array.isArray(result?.action_results) ? result.action_results : []).slice(0,10).flatMap(r => [r?.target?.bundle_id, addressedSemanticBundle(r)])].filter(Boolean), interaction_policy: policy, actions: actionKinds(actions).map((a,i) => ({ ...(actions?.[i]?.type?.startsWith('file_') && TYPES.includes(actions[i].type) ? {type:actions[i].type,...(actions[i].type==='file_upload'?{operation:actions[i].operation}:{})} : a), ...(a.type === 'type' && ['auto','foreground'].includes(actions?.[i]?.delivery_mode) ? { delivery_mode: actions[i].delivery_mode } : {}), ...(a.type === 'act_window' && ['press','paste'].includes(a.action) && ['auto','foreground'].includes(actions?.[i]?.action?.delivery_mode) ? { delivery_mode: actions[i].action.delivery_mode } : {}) })),
     status: d.status, error_code: d.error_code, executed: d.executed, receipts: d.receipts,
     delivery_state: result?.execution?.delivery_state ?? result?.delivery_state,
-    cleanup_completed: result?.execution?.cleanup?.completed, phase_timing_ms: result?.phase_timing_ms, gateway_timing_ms: result?.gateway_timing_ms });
+    cleanup_completed: result?.execution?.cleanup?.completed, phase_timing_ms: result?.phase_timing_ms, gateway_timing_ms: result?.gateway_timing_ms,
+    client_timing: d.diagnostics?.client_timing });
 }
 
 // Paired-client metadata for exact-app lookup only. Never persist the native
@@ -102,6 +107,52 @@ export function validateHistoryQuery(search) {
   const limit = q.limit === undefined ? 20 : /^\d+$/.test(q.limit) ? Number(q.limit) : NaN;
   if (!Number.isInteger(limit) || limit < 1 || limit > HISTORY_LIMITS.query) throw Object.assign(new Error('History limit must be 1..100'), { status: 400, code: 'invalid_history_query' });
   return { ...q, limit };
+}
+
+export function validateClientHistoryQuery(search, detail = false) {
+  const result = {};
+  const invalid = () => Object.assign(new Error('Invalid client history query'), { status: 400, code: 'invalid_client_history_query' });
+  for (const [key, value] of search) {
+    if (Object.hasOwn(result, key) || key === 'id' && result.historyId) throw invalid();
+    if (key === 'device' && safeId(value)) result.device = value;
+    else if (detail && key === 'id' && HISTORY_ID.test(value)) result.historyId = value;
+    else if (!detail && key === 'app' && safeBundle(value)) result.app = value;
+    else if (!detail && key === 'limit' && /^[0-9]{1,2}$/.test(value) && Number(value) >= 1 && Number(value) <= 50) result.limit = Number(value);
+    else throw invalid();
+  }
+  if (detail && !result.historyId) throw invalid();
+  return detail ? result : { limit: 20, ...result };
+}
+
+export function sanitizeClientHistory(result, limit, app) {
+  if (result?.status !== 'ok' || !Array.isArray(result.calls) || result.calls.length > limit) return null;
+  const rows = [];
+  for (const row of result.calls) {
+    if (typeof row?.ts !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(row.ts)
+      || !Number.isFinite(Date.parse(row.ts)) || !Array.isArray(row.apps) || !Array.isArray(row.actions)) return null;
+    const apps = [...new Set(row.apps.slice(0, 11).map(safeBundle).filter(Boolean))];
+    if (app && !apps.includes(app)) return null;
+    rows.push({
+      ...(typeof row.id === 'string' && HISTORY_ID.test(row.id) ? { id: row.id } : {}),
+      ts: new Date(row.ts).toISOString(),
+      apps,
+      actions: row.actions.slice(0, 10).map(action => {
+        const type = pick(action?.type, TYPES) || 'unknown';
+        const kind = pick(action?.kind, KINDS);
+        return type === 'act_window' && kind ? { type, kind } : { type };
+      }),
+      status: pick(row.status, STATUSES) || 'unknown',
+      executed: Number.isInteger(row.executed) && row.executed >= 0 && row.executed <= 10 ? row.executed : null,
+    });
+  }
+  return rows;
+}
+
+export function sanitizeClientHistoryDetail(result, id) {
+  if (result?.call?.id !== id) return null;
+  const calls = sanitizeClientHistory({ status: result.status, calls: [result.call] }, 1);
+  const details = sanitizeHistoryDetails(result.call.details);
+  return calls && details ? { ...calls[0], details } : null;
 }
 
 export class OperationHistory {

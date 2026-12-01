@@ -23,7 +23,7 @@ import { WINDOW_ACTIONS, normalizeWindowAction, requiredWindowCapabilities, DEVI
 import { resumePrincipal } from './resume-intent.js';
 import { createFileRequests } from './file-transfer.js';
 import { createUpdaterDiagnostics, validateDiagnosticsQuery } from './updater-diagnostics.js';
-import { historyRecord, validateHistoryQuery, validateEffectFeedback, summarizeHistory } from './history.js';
+import { historyRecord, validateHistoryQuery, validateEffectFeedback, summarizeHistory, validateClientHistoryQuery, sanitizeClientHistory, sanitizeClientHistoryDetail } from './history.js';
 import { createFeedbackProvenance, feedbackReady } from './effect-feedback.js';
 import { diagnostic, safeId, safeVersion, actionKinds, resultDiagnostic, interactionPolicy, requiredPolicyCapabilities, BACKGROUND_PREFERRED_POLICY } from './diagnostics.js';
 
@@ -169,7 +169,7 @@ function capabilityRefusal(deviceId, missing) {
     ...transportFailureEvidence({ dispatch_state: 'not_sent' }), retry_input: false } };
 }
 
-export function createAgentLane({ cfg, store, codes, hub, token, log, history, now = Date.now }) {
+export function createAgentLane({ cfg, store, codes, hub, token, log, history, enrollment, now = Date.now }) {
   function deviceView(d) {
     const c = hub.live(d.device_id);
     return {
@@ -365,6 +365,25 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, n
       if (req.method === 'GET' && p === '/v1/health') return sendJSON(res, 200, { ok: true });
       if (req.method === 'GET' && p === '/v1/diagnostics') return sendJSON(res, 200,
         await updaterDiagnostics(validateDiagnosticsQuery(new URL(req.url, 'http://x').searchParams)));
+      if (req.method === 'GET' && (p === '/v1/client-history' || p === '/v1/client-history/detail')) {
+        const detail = p.endsWith('/detail');
+        const { device, limit, app, historyId } = validateClientHistoryQuery(new URL(req.url, 'http://x').searchParams, detail);
+        const deviceId = resolveDevice(device).device_id;
+        const query = detail ? { history_id: historyId } : { limit, ...(app ? { app } : {}) };
+        const { result, error } = await hub.dispatch(deviceId,
+          { call_id: crypto.randomUUID(), ...query }, 'history.request');
+        if (error) return sendJSON(res, error === 'capability_unavailable' ? 409 : 503, { error });
+        if (result?.status === 'error') {
+          const code = result.error?.code;
+          if (code === 'history_access_denied') return sendJSON(res, 403, { error: code });
+          if (code === 'history_unavailable') return sendJSON(res, 503, { error: code });
+          if (detail && code === 'history_record_not_found') return sendJSON(res, 404, { error: code });
+        }
+        const payload = detail ? sanitizeClientHistoryDetail(result, historyId) : sanitizeClientHistory(result, limit, app);
+        if (!payload) return sendJSON(res, 502, { error: 'invalid_client_history_result' });
+        return sendJSON(res, 200, { device_id: deviceId, [detail ? 'call' : 'calls']: payload,
+          reference_only: true, automatic_replay_allowed: false, requires_fresh_observation: true });
+      }
       if (req.method === 'GET' && p === '/v1/history') {
         const query = validateHistoryQuery(new URL(req.url, 'http://x').searchParams);
         const device = resolveDevice(query.device).device_id;
@@ -381,6 +400,38 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, n
         const record = history.recordFeedback({...body,device},feedbackProvenance.scope(connection));
         return sendJSON(res,200,{device_id:device,record,reference_only:true,automatic_replay_allowed:false,requires_fresh_observation:true});
       }
+      if (enrollment && p === '/v1/workspace-enrollment') {
+        if (req.method === 'POST') return sendJSON(res, 200, enrollment.issue(await readJSON(req, 4096)));
+        if (req.method === 'GET') {
+          const params = new URL(req.url, 'http://x').searchParams;
+          return sendJSON(res, 200, enrollment.status({
+            connection_id: params.get('connection_id'), request_id: params.get('request_id'),
+          }));
+        }
+      }
+      if (enrollment && req.method === 'GET' && p === '/v1/workspace-enrollment/wait-online') {
+        const params = new URL(req.url, 'http://x').searchParams;
+        const controller = new AbortController();
+        const cancel = () => controller.abort();
+        res.once('close', cancel);
+        try {
+          const status = await enrollment.waitOnline({
+            connection_id: params.get('connection_id'), request_id: params.get('request_id'),
+          }, controller.signal);
+          if (!controller.signal.aborted) return sendJSON(res, 200, status);
+        } catch (err) {
+          if (!controller.signal.aborted) throw err;
+        } finally {
+          res.off('close', cancel);
+        }
+        return;
+      }
+      if (enrollment && req.method === 'POST' && p === '/v1/workspace-enrollment/revoke') {
+        return sendJSON(res, 200, enrollment.revoke(await readJSON(req, 4096)));
+      }
+      if (enrollment && req.method === 'POST' && p === '/v1/workspace-enrollment/discard') {
+        return sendJSON(res, 200, enrollment.discard(await readJSON(req, 4096)));
+      }
       if (req.method === 'GET' && p === '/v1/devices') return sendJSON(res, 200, { devices: store.list().map(deviceView) });
       if (req.method === 'POST' && p === '/v1/pair-code') {
         const body = await readJSON(req, MAX_BODY);
@@ -394,7 +445,7 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, n
         const body = await readJSON(req, MAX_BODY);
         const d = store.get(String(body.device || ''));
         if (!d) return sendJSON(res, 404, { error: 'unknown_device' });
-        store.remove(d.device_id);
+        store.remove(d.device_id, now());
         hub.kick(d.device_id, CLOSE_UNPAIRED, 'unpaired');
         log.info(`unpair: device ${d.device_id} removed by agent`);
         return sendJSON(res, 200, { ok: true, device_id: d.device_id });

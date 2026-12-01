@@ -7,6 +7,8 @@
  *   computer.js devices                          paired Macs, online / last seen
  *   computer.js health                           gateway liveness only; no screenshot/input
  *   computer.js diagnostics [--device ID]        cached read-only updater diagnostics; no update check
+ *   computer.js client-history-detail --id HISTORY_ID [--device ID]
+ *   computer.js client-history [--device ID] [--app BUNDLE] [--limit 20]
  *   computer.js history [--device ID] [--app BUNDLE] [--action KIND] [--effect VERDICT] [--status STATUS] [--limit 20] [--call ID]
  *   computer.js history-feedback '<json>' [--device ID] explicit verdict linked to fresh bound observation
  *   computer.js screenshot [--device ID] [--app BUNDLE]
@@ -38,7 +40,7 @@ import { dataDir } from '../src/lib/config.js';
 import { buildBatchParams, interpretExecute } from '../src/lib/actions.js';
 import { pullFile } from './file-pull.js';
 import { pushFile } from './file-push.js';
-import { validateHistoryQuery, validateEffectFeedback } from '../src/lib/history.js';
+import { validateHistoryQuery, validateEffectFeedback, validateClientHistoryQuery } from '../src/lib/history.js';
 import { CliTiming, timingOptions, readTimingSummary } from './cli-timing.js';
 import { validateFileRequest } from '../src/lib/file-transfer.js';
 
@@ -102,7 +104,7 @@ export function parseArgs(argv) {
       const key = a === '-d' ? '--device' : a;
       if (seen.has(key)) duplicate = true;
       seen.add(key);
-      if (['--device', '--reason', '--request-id', '--timing-workflow'].includes(key) && (argv[i + 1] === undefined || argv[i + 1].startsWith('--') || argv[i + 1] === '-d')) missing = true;
+      if (['--device', '--reason', '--request-id', '--timing-workflow', '--id'].includes(key) && (argv[i + 1] === undefined || argv[i + 1].startsWith('--') || argv[i + 1] === '-d')) missing = true;
     }
     if (a === '--device' || a === '-d') opts.device = argv[++i];
     else if (a === '--app') opts.app = argv[++i];
@@ -117,6 +119,7 @@ export function parseArgs(argv) {
     else if (a === '--status') opts.status = argv[++i];
     else if (a === '--limit') opts.limit = argv[++i];
     else if (a === '--call') opts.callId = argv[++i];
+    else if (a === '--id') opts.id = argv[++i];
     else if (a === '--hint') opts.hint = argv[++i];
     else if (a === '--timing') opts.timing = true;
     else if (a === '--timing-workflow') { opts.timingWorkflow = argv[++i] ?? ''; }
@@ -125,6 +128,9 @@ export function parseArgs(argv) {
     else opts._.push(a);
   }
   if (opts._[0] === 'files' && ['request-root', 'request-status', 'request-cancel'].includes(opts._[1]) && (duplicate || missing)) throw Object.assign(new Error(duplicate ? 'Duplicate directory request option' : 'Directory request option requires a value'), { code: 'invalid_file_request' });
+  if (opts._[0] === 'client-history-detail' && (duplicate || missing)) {
+    throw Object.assign(new Error('Client history options must be unique and have a value'), { code: 'invalid_client_history_query' });
+  }
   return opts;
 }
 
@@ -170,6 +176,24 @@ const COMMANDS = {
     const search = new URLSearchParams(o.device === undefined ? {} : { device: o.device });
     const data = await call('GET', `/v1/diagnostics${search.size ? `?${search}` : ''}`);
     return { device_id: data.device_id, ok: data.status_code === 200 && data.body?.status === 'ok', ...data.body };
+  },
+  'client-history-detail': async o => {
+    if (o._.length !== 1 || Object.keys(o).some(key => !['_', 'device', 'id'].includes(key))) {
+      throw Object.assign(new Error('client-history-detail requires --id and accepts --device'), { code: 'invalid_client_history_query' });
+    }
+    const search = new URLSearchParams();
+    for (const key of ['device', 'id']) if (o[key] !== undefined) search.set(key, o[key]);
+    validateClientHistoryQuery(search, true);
+    return call('GET', `/v1/client-history/detail?${search}`);
+  },
+  'client-history': async o => {
+    if (o._.length !== 1 || Object.keys(o).some(key => !['_', 'device', 'app', 'limit'].includes(key))) {
+      throw Object.assign(new Error('client-history accepts --device, --app, and --limit'), { code: 'invalid_client_history_query' });
+    }
+    const search = new URLSearchParams();
+    for (const key of ['device', 'app', 'limit']) if (o[key] !== undefined) search.set(key, o[key]);
+    validateClientHistoryQuery(search);
+    return call('GET', `/v1/client-history?${search}`);
   },
   history: async o => {
     const search = new URLSearchParams();
