@@ -23,7 +23,7 @@ import { WINDOW_ACTIONS, normalizeWindowAction, requiredWindowCapabilities, DEVI
 import { resumePrincipal } from './resume-intent.js';
 import { createFileRequests } from './file-transfer.js';
 import { createUpdaterDiagnostics, validateDiagnosticsQuery } from './updater-diagnostics.js';
-import { historyRecord, validateHistoryQuery, validateEffectFeedback, summarizeHistory } from './history.js';
+import { historyRecord, validateHistoryQuery, validateEffectFeedback, summarizeHistory, validateClientHistoryQuery, sanitizeClientHistory } from './history.js';
 import { createFeedbackProvenance, feedbackReady } from './effect-feedback.js';
 import { diagnostic, safeId, safeVersion, actionKinds, resultDiagnostic, interactionPolicy, requiredPolicyCapabilities, BACKGROUND_PREFERRED_POLICY } from './diagnostics.js';
 
@@ -365,6 +365,19 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
       if (req.method === 'GET' && p === '/v1/health') return sendJSON(res, 200, { ok: true });
       if (req.method === 'GET' && p === '/v1/diagnostics') return sendJSON(res, 200,
         await updaterDiagnostics(validateDiagnosticsQuery(new URL(req.url, 'http://x').searchParams)));
+      if (req.method === 'GET' && p === '/v1/client-history') {
+        const { device, limit, app } = validateClientHistoryQuery(new URL(req.url, 'http://x').searchParams);
+        const deviceId = resolveDevice(device).device_id;
+        const { result, error } = await hub.dispatch(deviceId,
+          { call_id: crypto.randomUUID(), limit, ...(app ? { app } : {}) }, 'history.request');
+        if (error) return sendJSON(res, error === 'capability_unavailable' ? 409 : 503, { error });
+        const code = result?.error?.code;
+        if (result?.status === 'error' && code === 'history_access_denied') return sendJSON(res, 403, { error: code });
+        if (result?.status === 'error' && code === 'history_unavailable') return sendJSON(res, 503, { error: code });
+        const calls = sanitizeClientHistory(result, limit, app);
+        if (!calls) return sendJSON(res, 502, { error: 'invalid_client_history_result' });
+        return sendJSON(res, 200, { device_id: deviceId, calls, reference_only: true, automatic_replay_allowed: false, requires_fresh_observation: true });
+      }
       if (req.method === 'GET' && p === '/v1/history') {
         const query = validateHistoryQuery(new URL(req.url, 'http://x').searchParams);
         const device = resolveDevice(query.device).device_id;

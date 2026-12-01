@@ -225,3 +225,50 @@ test('logical failed upload is retained without file authority or payload fields
   assert.deepEqual(history.json.calls[0].actions,[{type:'file_upload',operation:'begin'}]);assert.equal(history.json.calls[0].error_code,'root_not_writable');assert.doesNotMatch(JSON.stringify(history.json.calls),/SECRET|root-secret|root_id|relative_path|sha256|upload_id/);
  }finally{dev.close();await svc.stop();}
 });
+
+test('client history uses an authenticated read only on a compatible online Mac', async () => {
+  const svc = await startService();
+  const dev = new SimDevice({ baseURL: svc.deviceURL });
+  try {
+    await dev.pair((await cli(svc, ['pair-code'])).json.code);
+    await dev.connect();
+    const unsupported = await cli(svc, ['client-history']);
+    assert.equal(unsupported.json.code, 'capability_unavailable');
+    assert.equal(dev.frames.includes('history.request'), false);
+    dev.close();
+    await dev.closed;
+    await dev.connect({ capabilities: ['client_history_v1'] });
+    let allowed = false;
+    const received = [];
+    const ts = '2026-10-10T12:00:00.000Z';
+    const app = 'org.example.Editor';
+    dev.ws.on('message', data => {
+      const request = JSON.parse(data.toString());
+      if (request.type !== 'history.request') return;
+      received.push(request);
+      const result = allowed ? { status: 'ok', calls: [
+        { ts, apps: [app, '/private/path'], actions: [{ type: 'act_window', kind: 'paste', text: 'PRIVATE' }], status: 'ok', executed: 1, screenshot: 'PRIVATE' },
+      ] } : { status: 'error', error: { code: 'history_access_denied', message: 'PRIVATE' } };
+      dev.send('history.result', { call_id: request.call_id, ...result });
+    });
+    const denied = await cli(svc, ['client-history']);
+    assert.equal(denied.json.code, 'history_access_denied');
+    assert.doesNotMatch(JSON.stringify(denied.json), /PRIVATE/);
+    allowed = true;
+    const reply = await cli(svc, ['client-history', '--app', app, '--limit', '1']);
+    assert.equal(reply.code, 0);
+    assert.deepEqual(reply.json.calls, [{ ts, apps: [app], actions: [{ type: 'act_window', kind: 'paste' }], status: 'ok', executed: 1 }]);
+    assert.equal(reply.json.automatic_replay_allowed, false);
+    assert.equal(reply.json.requires_fresh_observation, true);
+    assert.equal(received[1].app, app);
+    assert.equal(received[1].limit, 1);
+    assert.equal(dev.requests.length, 0);
+    assert.equal((await cli(svc, ['history'])).json.calls.length, 0);
+    assert.equal((await fetch(svc.agentURL + '/v1/client-history')).status, 401);
+    assert.equal(received.length, 2);
+  } finally {
+    dev.close();
+    await svc.stop();
+    fs.rmSync(svc.dir, { recursive: true, force: true });
+  }
+});

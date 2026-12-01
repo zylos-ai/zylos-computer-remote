@@ -196,6 +196,9 @@ export function createDeviceLane({ cfg, store, codes, limiter, hub, log, enrollm
         case 'file.result':
           hub.deliver(conn, m, 'file.result');
           break;
+        case 'history.result':
+          hub.deliver(conn, m, 'history.result');
+          break;
         case 'diagnostics.result':
           hub.deliver(conn, m, 'diagnostics.result');
           break;

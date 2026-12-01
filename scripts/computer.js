@@ -7,6 +7,7 @@
  *   computer.js devices                          paired Macs, online / last seen
  *   computer.js health                           gateway liveness only; no screenshot/input
  *   computer.js diagnostics [--device ID]        cached read-only updater diagnostics; no update check
+ *   computer.js client-history [--device ID] [--app BUNDLE] [--limit 20]
  *   computer.js history [--device ID] [--app BUNDLE] [--action KIND] [--effect VERDICT] [--status STATUS] [--limit 20] [--call ID]
  *   computer.js history-feedback '<json>' [--device ID] explicit verdict linked to fresh bound observation
  *   computer.js screenshot [--device ID] [--app BUNDLE]
@@ -38,7 +39,7 @@ import { dataDir } from '../src/lib/config.js';
 import { buildBatchParams, interpretExecute } from '../src/lib/actions.js';
 import { pullFile } from './file-pull.js';
 import { pushFile } from './file-push.js';
-import { validateHistoryQuery, validateEffectFeedback } from '../src/lib/history.js';
+import { validateHistoryQuery, validateEffectFeedback, validateClientHistoryQuery } from '../src/lib/history.js';
 import { CliTiming, timingOptions, readTimingSummary } from './cli-timing.js';
 import { validateFileRequest } from '../src/lib/file-transfer.js';
 
@@ -170,6 +171,15 @@ const COMMANDS = {
     const search = new URLSearchParams(o.device === undefined ? {} : { device: o.device });
     const data = await call('GET', `/v1/diagnostics${search.size ? `?${search}` : ''}`);
     return { device_id: data.device_id, ok: data.status_code === 200 && data.body?.status === 'ok', ...data.body };
+  },
+  'client-history': async o => {
+    if (o._.length !== 1 || Object.keys(o).some(key => !['_', 'device', 'app', 'limit'].includes(key))) {
+      throw Object.assign(new Error('client-history accepts --device, --app, and --limit'), { code: 'invalid_client_history_query' });
+    }
+    const search = new URLSearchParams();
+    for (const key of ['device', 'app', 'limit']) if (o[key] !== undefined) search.set(key, o[key]);
+    validateClientHistoryQuery(search);
+    return call('GET', `/v1/client-history?${search}`);
   },
   history: async o => {
     const search = new URLSearchParams();

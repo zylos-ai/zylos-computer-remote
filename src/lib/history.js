@@ -7,6 +7,7 @@ import crypto from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
 import { actionKinds, resultDiagnostic, safeClientTiming, safeId, safePhaseTiming } from './diagnostics.js';
 
+export const CLIENT_HISTORY = 'client_history_v1';
 export const HISTORY_LIMITS = Object.freeze({ perDevice: 1000, global: 4000, bytes: 8 * 1024 * 1024, ttlMs: 30 * 24 * 60 * 60 * 1000, query: 100 });
 const STATUSES = ['ok', 'error', 'paused', 'blocked_by_policy', 'denied_by_user', 'needs_app_grant', 'unknown'];
 const TYPES = ['get_foreground_owner','get_app','get_window','observe_window','act_window','launch_app','screenshot','click','double_click','move','drag','scroll','keypress','type','paste','wait','focus_app','list_apps','list_windows','ax_click','ax_inspect','ax_snapshot','ax_action','ax_set_value','ax_type','background_click','background_double_click','background_move','background_drag','background_scroll','background_keypress','background_type','file_roots','file_list','file_stat','file_upload'];
@@ -105,6 +106,42 @@ export function validateHistoryQuery(search) {
   const limit = q.limit === undefined ? 20 : /^\d+$/.test(q.limit) ? Number(q.limit) : NaN;
   if (!Number.isInteger(limit) || limit < 1 || limit > HISTORY_LIMITS.query) throw Object.assign(new Error('History limit must be 1..100'), { status: 400, code: 'invalid_history_query' });
   return { ...q, limit };
+}
+
+export function validateClientHistoryQuery(search) {
+  const result = {};
+  const invalid = () => Object.assign(new Error('Invalid client history query'), { status: 400, code: 'invalid_client_history_query' });
+  for (const [key, value] of search) {
+    if (Object.hasOwn(result, key)) throw invalid();
+    if (key === 'device' && safeId(value)) result.device = value;
+    else if (key === 'app' && safeBundle(value)) result.app = value;
+    else if (key === 'limit' && /^[0-9]{1,2}$/.test(value) && Number(value) >= 1 && Number(value) <= 50) result.limit = Number(value);
+    else throw invalid();
+  }
+  return { limit: 20, ...result };
+}
+
+export function sanitizeClientHistory(result, limit, app) {
+  if (result?.status !== 'ok' || !Array.isArray(result.calls) || result.calls.length > limit) return null;
+  const rows = [];
+  for (const row of result.calls) {
+    if (typeof row?.ts !== 'string' || !/^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}\.\d{3}Z$/.test(row.ts)
+      || !Number.isFinite(Date.parse(row.ts)) || !Array.isArray(row.apps) || !Array.isArray(row.actions)) return null;
+    const apps = [...new Set(row.apps.slice(0, 11).map(safeBundle).filter(Boolean))];
+    if (app && !apps.includes(app)) return null;
+    rows.push({
+      ts: new Date(row.ts).toISOString(),
+      apps,
+      actions: row.actions.slice(0, 10).map(action => {
+        const type = pick(action?.type, TYPES) || 'unknown';
+        const kind = pick(action?.kind, KINDS);
+        return type === 'act_window' && kind ? { type, kind } : { type };
+      }),
+      status: pick(row.status, STATUSES) || 'unknown',
+      executed: Number.isInteger(row.executed) && row.executed >= 0 && row.executed <= 10 ? row.executed : null,
+    });
+  }
+  return rows;
 }
 
 export class OperationHistory {

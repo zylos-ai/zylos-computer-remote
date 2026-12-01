@@ -1,3 +1,4 @@
+import { CLIENT_HISTORY } from './history.js';
 import { requiredSemanticActionCapabilities } from './semantic-action-contract.js';
 // Device session table + dispatch. Mirrors cws-connect
 // internal/transport/device/hub.go: one live socket per device (a newer one
@@ -166,6 +167,9 @@ export class Hub extends EventEmitter {
   dispatch(deviceId, req, messageType = 'action.request') {
     const conn = this.live(deviceId);
     if (!conn) return Promise.resolve({ error: 'device_offline', dispatch_state: 'not_sent' });
+    if (messageType === 'history.request' && !conn.capabilities.includes(CLIENT_HISTORY)) {
+      return Promise.resolve({ error: 'capability_unavailable', dispatch_state: 'not_sent' });
+    }
     if (messageType === 'diagnostics.request' && !conn.capabilities.includes(UPDATER_DIAGNOSTICS_CAPABILITY)) return Promise.resolve({ error: 'capability_unavailable', dispatch_state: 'not_sent' });
     if (messageType === 'file.request' && (!conn.capabilities.includes('file_transfer_v1') || (req.op?.startsWith('upload_') && !conn.capabilities.includes('file_transfer_write_v1'))
       || ['request_root', 'request_status', 'request_cancel'].includes(req.op) && !conn.capabilities.includes('file_root_request_v1'))) return Promise.resolve({ error: 'capability_unavailable', dispatch_state: 'not_sent' });
@@ -186,12 +190,16 @@ export class Hub extends EventEmitter {
       const receive = (v) => {
         clearTimeout(timer);
         conn.pending.delete(req.call_id);
-        if (!v.lost && !feedbackNativeOutcomesSafe(v.result)) markFeedbackUncertain(conn);
+        if (messageType !== 'history.request' && !v.lost && !feedbackNativeOutcomesSafe(v.result)) markFeedbackUncertain(conn);
         if (mutation && (v.lost ? dispatchState !== 'not_sent'
           : messageType === 'file.request' ? v.result?.status !== 'ok' : !safeMutationFeedbackResult(v.result))) markFeedbackUncertain(conn);
         resolve(v.lost ? { error: 'device_offline', message: 'connection lost during call', dispatch_state: dispatchState } : { result: v.result });
       };
-      receive.responseType = messageType === 'file.request' ? 'file.result' : messageType === 'diagnostics.request' ? 'diagnostics.result' : 'action.result';
+      receive.responseType = {
+        'file.request': 'file.result',
+        'diagnostics.request': 'diagnostics.result',
+        'history.request': 'history.result',
+      }[messageType] ?? 'action.result';
       receive.sessionId = req.session_id;
       conn.pending.set(req.call_id, receive);
       // A WebSocket send attempt cannot prove receipt or native delivery.

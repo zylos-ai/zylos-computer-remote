@@ -385,6 +385,12 @@ needed before input.
 
 ## Default: bind → observe → act → observe
 
+When the owner has enabled operation history for this Agent in the paired Mac
+client, use `computer.js client-history --device ID --app BUNDLE --limit 20`
+to read recent Mac-side summaries, including calls from earlier pairings.
+Use them to choose what to inspect. Bind and observe the current target before
+any input. If the client denies access, continue from fresh observation.
+
 Use exact-window operations for normal app work. Read
 [window-operations](references/window-operations.md) for fields, coordinate
 mapping, route behavior and explicit compatibility interfaces. See
