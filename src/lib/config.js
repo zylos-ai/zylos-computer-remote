@@ -32,6 +32,7 @@ export function loadConfig() {
     devicePort: int('COMPUTER_REMOTE_DEVICE_PORT', 3804),
     agentPort: int('COMPUTER_REMOTE_AGENT_PORT', 3805),
     dataDir: dataDir(),
+    manualAgentName: process.env.COMPUTER_REMOTE_AGENT_NAME?.trim().slice(0, 120) || null,
     heartbeatMs: int('COMPUTER_REMOTE_HEARTBEAT_MS', 20_000),
     offlineAfterMs: int('COMPUTER_REMOTE_OFFLINE_AFTER_MS', 60_000),
     authTimeoutMs: int('COMPUTER_REMOTE_AUTH_TIMEOUT_MS', 15_000),

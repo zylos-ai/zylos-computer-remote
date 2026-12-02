@@ -28,7 +28,7 @@ function redemption(device, request, ticket) {
 }
 
 test('Workspace grant enrolls exactly one device and revokes its live session', async (t) => {
-  const service = await startService();
+  const service = await startService({ COMPUTER_REMOTE_AGENT_NAME: 'Manual Agent' });
   t.after(async () => {
     await service.stop();
     fs.rmSync(service.dir, { recursive: true, force: true });
@@ -56,12 +56,15 @@ test('Workspace grant enrolls exactly one device and revokes its live session', 
   assert.equal((await postJSON(exchange + '/receipt', redemption(device, request, ticket))).status, 401);
   const accepted = await postJSON(exchange, redemption(device, request, ticket));
   assert.equal(accepted.status, 200);
+  assert.equal(Object.hasOwn(accepted.json, 'agent_name'), false);
   device.deviceId = accepted.json.device_id;
   assert.equal((await postJSON(exchange, redemption(device, request, ticket))).status, 401);
   assert.deepEqual(await postJSON(exchange + '/receipt', redemption(device, request, ticket)), accepted);
   assert.equal((await postJSON(exchange + '/receipt', redemption(foreign, request, ticket))).status, 401);
   assert.deepEqual(await status(), { state: 'paired', device_id: device.deviceId, online: false });
-  assert.ok((await device.connect()).authOK);
+  const { authOK } = await device.connect();
+  assert.ok(authOK);
+  assert.equal(Object.hasOwn(authOK, 'agent_name'), false);
   assert.deepEqual(await status(), { state: 'paired', device_id: device.deviceId, online: true });
 
   const revoke = { connection_id: request.connection_id, request_id: crypto.randomUUID() };

@@ -111,7 +111,7 @@ export class DeviceStore {
   list() { return [...this.devices.values()]; }
 
   /** point = 65-byte uncompressed public key. */
-  add({ point, name, osVersion, clientVersion, now, workspaceReceipt }) {
+  add({ point, name, osVersion, clientVersion, now, workspaceReceipt, manual = false }) {
     const d = {
       device_id: crypto.randomUUID(),
       name: name || 'Mac',
@@ -120,6 +120,7 @@ export class DeviceStore {
       client_version: clientVersion || '',
       created_at: new Date(now).toISOString(),
       last_seen_at: null,
+      ...(manual ? { pairing_source: 'manual' } : {}),
     };
     const devices = new Map(this.devices).set(d.device_id, d);
     if (workspaceReceipt) {
