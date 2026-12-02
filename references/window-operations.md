@@ -45,10 +45,23 @@ Subsequent read-only results can include bounded `native_outcomes`, keyed by
 not itself proof that cleanup succeeded. No input payload is returned by this
 outcome interface, and no outcome authorizes automatic write replay.
 
-A failed old-owner restoration permits a separately observed and identity-bound
-recovery plan when no user conflict is present. It does not permit fighting the
-user's new foreground selection. Record unresolved scene/action order, routes,
-delivery and cleanup state. Do not assume idle means cleanup completed.
+### Continue after an unverified effect or foreground change
+
+1. Take a fresh, exact-window screenshot or AX snapshot. If a dialog closed,
+   bind and observe its successor. When the intended result is visible, record
+   it and plan the next step without repeating the prior action.
+2. If the only remaining issue is foreground placement and the current
+   continuation permits input, inspect the current front app and next
+   receiver. Use a separate `focus_app` call when needed. Confirm the intended
+   PID and window are focused in a new observation before sending input.
+   `focus_app` activates the application. Its success alone cannot establish
+   which window has focus. Preserve a foreground choice made by the user.
+3. When the affected resource still reports pending or unverified cleanup, or
+   `current_resource_mutation_allowed:false`, inspect the prior outcome
+   read-only. A screenshot can establish the app result while cleanup remains
+   unresolved. A fresh screenshot, idle state, or focus switch cannot release
+   that existing input barrier. Continue with independent resources when
+   permitted.
 
 
 ## Brief foreground preparation, then return to background
