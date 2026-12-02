@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.7] - 2026-12-02
+
+- Add Workspace enrollment with signed device proof, authenticated online confirmation, and scoped revocation.
+- Read operation summaries and individual record details through the existing opt-in client permissions.
+- Clarify how to verify file selection and recover foreground focus while preserving unresolved input restrictions.
+- Provide an optional configured Agent name for manual pairings. Desktop 0.1.14 displays the name with a manual source tag.
+
 ## [0.1.6] - 2026-11-19
 
 Paired with OpenMax Computer Use 0.1.10.
