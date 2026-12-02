@@ -86,8 +86,9 @@ old clients are refused before dispatch. The gateway never retries uncertain
 writes. See `SKILL.md` for target identity, foreground-resource yield, recovery,
 incident reporting and actual-effect verification rules.
 
-This gateway version **0.1.6** pairs with desktop **0.1.10**; both also support the existing
-`updater_diagnostics_v1` capability. Existing action contracts introduced in
+Gateway **0.1.6** and desktop **0.1.10** already supported
+`updater_diagnostics_v1`. Gateway **0.1.7** adds optional manual Agent display names
+for desktop **0.1.14**. Existing action contracts introduced in
 0.1.3/0.1.7 retain their advertised capability requirements.
 `background_preferred_policy_v1` is required for preferred calls; protocol support
 is not a blanket claim of per-app effect acceptance. Gateway 0.1.2 updates `ws`
