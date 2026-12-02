@@ -252,17 +252,28 @@ and the destination app's observed effect.
   exact file.
 - **Use the refusal and receipt to recover.** A read-only binding refusal with
   `delivery_state:"not_sent"` and a continuation that permits progress allows
-  a fresh binding and observation. `file_chooser_foreground_navigation_required`
-  and `file_chooser_foreground_confirmation_required` indicate separate
-  foreground decisions. Follow the current continuation for missing
+  a fresh binding and observation. Follow the current continuation for missing
   permission, uncertain delivery, unknown cleanup or ambiguous identity.
 
-For example, in a standard macOS Open panel, foreground Cmd+Shift+G can open a
-Go To child sheet. Reobserve the Open panel for `choose_file` path setting.
-If the focused child shows a selected, unambiguous full-path suggestion,
-foreground Return can activate it. Confirm navigation from the resulting file
-list and selection. AX identifiers such as `open-panel` and `GoToWindow` can
-help identify these surfaces when present.
+  - After `file_chooser_foreground_navigation_required`, do not repeat
+    `choose_file` against the same scene. If foreground work is allowed, focus
+    the proven receiver in a separate call, reobserve it, and plan a separate
+    bound foreground Cmd+Shift+G. Verify that it opened the Go To sheet before
+    planning the next chooser stage. An unidentified child dialog is not
+    authority to type a path. These are separate decisions, never an automatic
+    activation or retry sequence.
+  - After `file_chooser_foreground_confirmation_required`, prove the focused
+    Go To child again and activate the observed matching full-path suggestion.
+    In live validation, AXConfirm could end editing and Return did not navigate.
+    Do not replay the input or infer navigation from a receipt. Verify the new
+    directory and file list before planning the next stage.
+  - If a file appears selected but its full path is unavailable, inspect the
+    scene read-only. Do not reopen Go To or accept a basename match as proof.
+
+AX identifiers such as `open-panel` and `GoToWindow` can help identify these
+surfaces when present. Use the enclosing Open panel for `choose_file` path
+setting after observing the navigation sheet.
+
 
 ## Delivery and effect
 
