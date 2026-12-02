@@ -45,10 +45,23 @@ Subsequent read-only results can include bounded `native_outcomes`, keyed by
 not itself proof that cleanup succeeded. No input payload is returned by this
 outcome interface, and no outcome authorizes automatic write replay.
 
-A failed old-owner restoration permits a separately observed and identity-bound
-recovery plan when no user conflict is present. It does not permit fighting the
-user's new foreground selection. Record unresolved scene/action order, routes,
-delivery and cleanup state. Do not assume idle means cleanup completed.
+### Continue after an unverified effect or foreground change
+
+1. Take a fresh, exact-window screenshot or AX snapshot. If a dialog closed,
+   bind and observe its successor. When the intended result is visible, record
+   it and plan the next step without repeating the prior action.
+2. If the only remaining issue is foreground placement and the current
+   continuation permits input, inspect the current front app and next
+   receiver. Use a separate `focus_app` call when needed. Confirm the intended
+   PID and window are focused in a new observation before sending input.
+   `focus_app` activates the application. Its success alone cannot establish
+   which window has focus. Preserve a foreground choice made by the user.
+3. When the affected resource still reports pending or unverified cleanup, or
+   `current_resource_mutation_allowed:false`, inspect the prior outcome
+   read-only. A screenshot can establish the app result while cleanup remains
+   unresolved. A fresh screenshot, idle state, or focus switch cannot release
+   that existing input barrier. Continue with independent resources when
+   permitted.
 
 
 ## Brief foreground preparation, then return to background
@@ -217,6 +230,50 @@ CLI's `src/lib/actions.js` and client capability response before forming an
 unfamiliar request. The compatibility table lists real gateway entry points;
 it does not promise all native helper methods are exposed. Do not count aliases
 as independent capabilities, or assume all legacy actions now share one router.
+
+## File chooser planning
+
+Use `choose_file` when the device advertises `background_window_file_chooser`
+and the file resolves through a granted `root_id` and `relative_path`.
+Determine the next action from the current picker state, the previous receipt
+and the destination app's observed effect.
+
+- **Identify the receiver.** Use the app PID, CG window IDs, AX relationships
+  and focus to distinguish a host window, its Open panel and any child dialog.
+  Bind and observe the surface that owns the action. For `choose_file`
+  navigation, the contract uses the enclosing Open panel's exact window.
+  A foreground confirmation acts on the independently proved focused child.
+- **Advance from what the picker shows.** If the requested file is visible,
+  verify its identity and select it. If already exactly selected, Open may be
+  the next stage. If the file is elsewhere, use an available supported
+  navigation route. Before input, confirm current policy allows it and the
+  expected receiver is ready. After input, check the directory or selection
+  before planning the next step. Verify that the destination app received the
+  exact file.
+- **Use the refusal and receipt to recover.** A read-only binding refusal with
+  `delivery_state:"not_sent"` and a continuation that permits progress allows
+  a fresh binding and observation. Follow the current continuation for missing
+  permission, uncertain delivery, unknown cleanup or ambiguous identity.
+
+  - After `file_chooser_foreground_navigation_required`, do not repeat
+    `choose_file` against the same scene. If foreground work is allowed, focus
+    the proven receiver in a separate call, reobserve it, and plan a separate
+    bound foreground Cmd+Shift+G. Verify that it opened the Go To sheet before
+    planning the next chooser stage. An unidentified child dialog is not
+    authority to type a path. These are separate decisions, never an automatic
+    activation or retry sequence.
+  - After `file_chooser_foreground_confirmation_required`, prove the focused
+    Go To child again and activate the observed matching full-path suggestion.
+    In live validation, AXConfirm could end editing and Return did not navigate.
+    Do not replay the input or infer navigation from a receipt. Verify the new
+    directory and file list before planning the next stage.
+  - If a file appears selected but its full path is unavailable, inspect the
+    scene read-only. Do not reopen Go To or accept a basename match as proof.
+
+AX identifiers such as `open-panel` and `GoToWindow` can help identify these
+surfaces when present. Use the enclosing Open panel for `choose_file` path
+setting after observing the navigation sheet.
+
 
 ## Delivery and effect
 
