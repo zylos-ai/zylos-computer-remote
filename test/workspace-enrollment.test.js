@@ -76,6 +76,85 @@ test('Workspace grant enrolls exactly one device and revokes its live session', 
   assert.equal((await postJSON(service.agentURL + api, request, headers)).status, 410);
   const saved = fs.readFileSync(path.join(service.dir, 'devices.json'), 'utf8');
   assert.ok(!saved.includes(ticket) && !service.logs().includes(ticket));
+  assert.deepEqual(await (await fetch(service.agentURL + api + '/unpair-reports', { headers })).json(), { reports: [] });
+});
+
+test('a device-signed unpair removes its device and queues a durable Workspace report without Workspace connectivity', async (t) => {
+  const service = await startService();
+  t.after(async () => {
+    await service.stop();
+    fs.rmSync(service.dir, { recursive: true, force: true });
+  });
+  const headers = { 'X-Computer-Remote-Token': service.token() };
+  const device = new SimDevice({ baseURL: service.deviceURL });
+  const request = { ...requestFor(device), org_id: crypto.randomUUID() };
+  const reportsPath = api + '/unpair-reports';
+  const list = async (suffix = '') =>
+    (await fetch(service.agentURL + reportsPath + suffix, { headers })).json();
+  assert.equal((await fetch(service.agentURL + reportsPath)).status, 401);
+  assert.equal((await fetch(service.deviceURL + reportsPath, { headers })).status, 404);
+  assert.equal((await fetch(service.agentURL + reportsPath + '?after_connection_id=other', { headers })).status, 400);
+
+  const { json: { ticket } } = await postJSON(service.agentURL + api, request, headers);
+  const { json } = await postJSON(service.deviceURL + '/device/v1/workspace-pair', redemption(device, request, ticket));
+  device.deviceId = json.device_id;
+  const report = { connection_id: request.connection_id, request_id: request.request_id,
+    device_id: device.deviceId, org_id: request.org_id };
+
+  assert.ok((await device.connect()).authOK);
+  device.close();
+  await device.closed;
+  assert.deepEqual(await list(), { reports: [] });
+  const foreign = new SimDevice({ baseURL: service.deviceURL });
+  foreign.deviceId = device.deviceId;
+  assert.equal((await foreign.unpair()).status, 401);
+  assert.deepEqual(await list(), { reports: [] });
+
+  assert.ok((await device.connect()).authOK);
+  assert.deepEqual(await device.unpair(), { status: 200, json: { ok: true } });
+  assert.equal((await device.closed).code, 4001);
+  const reloaded = new DeviceStore(service.dir);
+  assert.equal(reloaded.get(device.deviceId), null);
+  assert.deepEqual(reloaded.workspaceUnpairReports(), { reports: [report] });
+  assert.deepEqual(await list(), { reports: [report] });
+  assert.deepEqual(await list('?after_connection_id=' + request.connection_id), { reports: [] });
+
+  const ack = body => postJSON(service.agentURL + reportsPath + '/ack', body, headers);
+  assert.deepEqual((await ack({ ...report, request_id: crypto.randomUUID() })).json, { acknowledged: false });
+  assert.deepEqual(await list(), { reports: [report] });
+  assert.deepEqual((await ack(report)).json, { acknowledged: true });
+  assert.deepEqual((await ack(report)).json, { acknowledged: false });
+  assert.deepEqual(await list(), { reports: [] });
+  assert.equal(new DeviceStore(service.dir).workspaceEnrollment(request.connection_id).state, 'revoked');
+});
+
+test('unpair reports for pre-existing enrollments are paginated and expire after the retry window', (t) => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'workspace-unpair-reports-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const store = new DeviceStore(dir);
+  const now = Date.now();
+  const point = Buffer.alloc(65);
+  const reportCount = 51;
+  for (let index = 0; index < reportCount; index += 1) {
+    const connectionId = crypto.randomUUID();
+    store.setWorkspaceEnrollment(connectionId, {
+      state: 'pending', request_id: crypto.randomUUID(), expires_at: now + 30_000,
+    });
+    const device = store.add({ point, now, workspaceReceipt: { connectionId } });
+    store.remove(device.device_id, now, { reportWorkspaceUnpair: true });
+  }
+  const first = store.workspaceUnpairReports('', now);
+  assert.equal(first.reports.length, 50);
+  assert.equal(first.next_cursor, first.reports.at(-1).connection_id);
+  const remaining = store.workspaceUnpairReports(first.next_cursor, now);
+  assert.equal(remaining.reports.length, 1);
+  assert.equal(new Set([...first.reports, ...remaining.reports].map(report => report.connection_id)).size, reportCount);
+  assert.ok([...first.reports, ...remaining.reports].every(report => !Object.hasOwn(report, 'org_id')));
+  const expiredAt = now + 7 * 24 * 60 * 60_000;
+  store.pruneWorkspaceEnrollments(expiredAt - 1);
+  assert.deepEqual(store.workspaceUnpairReports('', expiredAt - 1), first);
+  store.pruneWorkspaceEnrollments(expiredAt);
+  assert.deepEqual(store.workspaceUnpairReports('', expiredAt), { reports: [] });
 });
 
 test('authenticated wait-online wakes for the exact signed WebSocket handshake and for revocation', async (t) => {

@@ -426,6 +426,13 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
         }
         return;
       }
+      if (enrollment && req.method === 'GET' && p === '/v1/workspace-enrollment/unpair-reports') {
+        const params = new URL(req.url, 'http://x').searchParams;
+        return sendJSON(res, 200, enrollment.unpairReports(params.get('after_connection_id')));
+      }
+      if (enrollment && req.method === 'POST' && p === '/v1/workspace-enrollment/unpair-reports/ack') {
+        return sendJSON(res, 200, enrollment.acknowledgeUnpair(await readJSON(req, 4096)));
+      }
       if (enrollment && req.method === 'POST' && p === '/v1/workspace-enrollment/revoke') {
         return sendJSON(res, 200, enrollment.revoke(await readJSON(req, 4096)));
       }
