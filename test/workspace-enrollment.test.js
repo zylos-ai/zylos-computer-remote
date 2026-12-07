@@ -151,6 +151,8 @@ test('unpair reports for pre-existing enrollments are paginated and expire after
   assert.equal(new Set([...first.reports, ...remaining.reports].map(report => report.connection_id)).size, reportCount);
   assert.ok([...first.reports, ...remaining.reports].every(report => !Object.hasOwn(report, 'org_id')));
   const expiredAt = now + 7 * 24 * 60 * 60_000;
+  store.pruneWorkspaceEnrollments(expiredAt - 1);
+  assert.deepEqual(store.workspaceUnpairReports('', expiredAt - 1), first);
   store.pruneWorkspaceEnrollments(expiredAt);
   assert.deepEqual(store.workspaceUnpairReports('', expiredAt), { reports: [] });
 });

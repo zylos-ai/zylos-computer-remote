@@ -29,7 +29,9 @@ are limited to 10 per client IP and 50 overall per 10 min.
 
 The authenticated loopback Agent lane issues a five-minute ticket with
 `POST /v1/workspace-enrollment` for a connection UUID, prepare request UUID,
-device name, and canonical base64 P-256 SPKI public key. An equivalent repeated
+device name, canonical base64 P-256 SPKI public key, and optional `org_id`
+(Workspace organization UUID). Remote retains the organization for routing
+subsequent device-unpair reports. An equivalent repeated
 prepare returns the same live ticket. Tickets stay in memory. Expiry, discard,
 or restart requires a new connection UUID for a pending grant. Remote retires
 expired tickets and retains their records as fences against delayed prepares
@@ -56,6 +58,24 @@ up to 75 seconds and returns the current status on timeout.
 and retains the revocation fence for 24 hours, even if prepare has yet to
 arrive. Workspace enrollment rejects invalid tickets independently of other
 grants. Manual pairing codes keep their separate failure limits.
+
+A signed desktop `POST /device/v1/unpair` for a Workspace-bound device removes
+the device and saves an unpair report in the same write. The authenticated
+loopback Agent lane exposes it through these endpoints.
+
+- `GET /v1/workspace-enrollment/unpair-reports` lists up to 50 reports, each
+  with `connection_id`, `request_id`, `device_id` and `org_id` when known.
+  If the response has `next_cursor`, pass it as `after_connection_id` for the
+  next page.
+- `POST /v1/workspace-enrollment/unpair-reports/ack` accepts the three IDs.
+  It returns `acknowledged: true` on an exact match, or `false` when the report
+  is already absent or the IDs differ.
+
+Unacknowledged device reports are retained for seven days from local unpair.
+On acknowledgment, any remaining portion of the ordinary 24-hour revocation
+fence is retained. The Agent-lane `POST /v1/unpair` performs local device
+removal. A Workspace-initiated revoke uses the enrollment revoke flow above
+and its own acknowledgment.
 
 ## Usage and tests
 
