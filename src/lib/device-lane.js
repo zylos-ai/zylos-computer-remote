@@ -147,7 +147,7 @@ export function createDeviceLane({ cfg, store, codes, limiter, hub, log, enrollm
         || !verifyDeviceSignature(Buffer.from(d.public_key, 'base64'), unpairMessage(body.device_id, body.ts), body.sig)) {
       return sendJSON(res, 401, { error: 'unauthorized' });
     }
-    store.remove(d.device_id, t);
+    store.remove(d.device_id, t, { reportWorkspaceUnpair: true });
     hub.kick(d.device_id, CLOSE_UNPAIRED, 'unpaired');
     log.info(`unpair: device ${d.device_id} unpaired itself`);
     return sendJSON(res, 200, { ok: true });

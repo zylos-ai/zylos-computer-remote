@@ -102,9 +102,21 @@ export class WorkspaceEnrollment {
     };
     this.store.setWorkspaceEnrollment(connectionId, {
       state: 'pending', request_id: requestId, expires_at: ticket.expiresAt,
+      ...(validUuid(input.org_id) ? { org_id: input.org_id } : {}),
     });
     this.tickets.set(connectionId, ticket);
     return { ticket: ticket.value, expires_at: new Date(ticket.expiresAt).toISOString() };
+  }
+
+  unpairReports(after) {
+    if (after !== null && !validUuid(after)) throw refusal(400, 'invalid_unpair_report_cursor');
+    return this.store.workspaceUnpairReports(after ?? '', this.now());
+  }
+
+  acknowledgeUnpair(input) {
+    const { connectionId, requestId } = operation(input);
+    if (!validUuid(input.device_id)) throw refusal(400, 'invalid_unpair_report_device');
+    return { acknowledged: this.store.acknowledgeWorkspaceUnpair(connectionId, requestId, input.device_id) };
   }
 
   status(input) {

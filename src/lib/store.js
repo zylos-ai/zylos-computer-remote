@@ -11,6 +11,8 @@ import crypto from 'node:crypto';
 import { hashPairingCode, newPairingCode, normalizePairingCode, PAIRING_CODE_LEN } from './crypto.js';
 
 const WORKSPACE_FENCE_RETENTION_MS = 24 * 60 * 60_000;
+const WORKSPACE_UNPAIR_REPORT_RETENTION_MS = 7 * WORKSPACE_FENCE_RETENTION_MS;
+const WORKSPACE_UNPAIR_PAGE_SIZE = 50;
 
 function workspaceFence(state, requestId, now) {
   return { state, request_id: requestId, remove_after: now + WORKSPACE_FENCE_RETENTION_MS };
@@ -130,6 +132,7 @@ export class DeviceStore {
       const workspace = new Map(this.workspace).set(connectionId, {
         state: 'paired', request_id: pending.request_id, device_id: d.device_id,
         ticket_hash: ticketHash, receipt_expires_at: expiresAt,
+        ...(pending.org_id ? { org_id: pending.org_id } : {}),
       });
       this.save(devices, workspace);
     } else {
@@ -138,18 +141,47 @@ export class DeviceStore {
     return d;
   }
 
-  remove(id, now = Date.now()) {
+  remove(id, now = Date.now(), { reportWorkspaceUnpair = false } = {}) {
     if (!this.devices.has(id)) return false;
     const devices = new Map(this.devices);
     devices.delete(id);
     const workspace = new Map(this.workspace);
     for (const [connectionId, record] of workspace) {
-      if (record.device_id === id) {
-        workspace.set(connectionId, workspaceFence('revoked', record.request_id, now));
-        break;
+      if (record.device_id !== id) continue;
+      const fence = workspaceFence('revoked', record.request_id, now);
+      if (reportWorkspaceUnpair && record.state === 'paired') {
+        // Commit the report with device removal so a restart cannot lose it
+        // between disconnecting the device and notifying Workspace.
+        fence.remove_after = now + WORKSPACE_UNPAIR_REPORT_RETENTION_MS;
+        fence.unpair_report = {
+          connection_id: connectionId, request_id: record.request_id, device_id: id,
+          ...(record.org_id ? { org_id: record.org_id } : {}),
+        };
       }
+      workspace.set(connectionId, fence);
+      break;
     }
     this.save(devices, workspace);
+    return true;
+  }
+
+  workspaceUnpairReports(after = '', now = Date.now()) {
+    const reports = [...this.workspace.entries()]
+      .filter(([id, record]) => id > after && record.unpair_report && record.remove_after > now)
+      .sort(([a], [b]) => a.localeCompare(b))
+      .slice(0, WORKSPACE_UNPAIR_PAGE_SIZE + 1)
+      .map(([, record]) => record.unpair_report);
+    const hasMore = reports.length > WORKSPACE_UNPAIR_PAGE_SIZE;
+    if (hasMore) reports.pop();
+    return { reports, ...(hasMore ? { next_cursor: reports.at(-1).connection_id } : {}) };
+  }
+
+  acknowledgeWorkspaceUnpair(connectionId, requestId, deviceId) {
+    const record = this.workspace.get(connectionId);
+    const report = record?.unpair_report;
+    if (!report || report.request_id !== requestId || report.device_id !== deviceId) return false;
+    const fence = workspaceFence('revoked', record.request_id, record.remove_after - WORKSPACE_UNPAIR_REPORT_RETENTION_MS);
+    this.save(this.devices, new Map(this.workspace).set(connectionId, fence));
     return true;
   }
 
