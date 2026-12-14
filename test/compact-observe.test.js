@@ -183,3 +183,31 @@ test('gateway refuses stale index after idle and never masks a post-observation 
     assert.equal(refused.json.executed, 1);
   } finally { device.close(); await svc.stop(); }
 });
+
+test('gateway: a timed-out indexed write requires a fresh snapshot before more indexed input', async () => {
+  const svc = await startService({ COMPUTER_REMOTE_CALL_TIMEOUT_MS: '500' });
+  const device = new SimDevice({ baseURL: svc.deviceURL });
+  try {
+    const code = (await cli(svc, ['pair-code'])).json.code;
+    assert.equal((await device.pair(code)).status, 200);
+    assert.ok((await device.connect({ capabilities: ['background_preferred_policy_v1', 'semantic_snapshot', 'snapshot_refs'] })).authOK);
+    let version = 0;
+    device.respond = req => req.actions[0].type === 'ax_snapshot'
+      ? { status: 'ok', executed: 1, ax_snapshot: snap(++version) }
+      : null;
+    const observe = () => cli(svc, ['act', '[{"type":"ax_snapshot"}]', '--observe', 'ax']);
+    const write = () => cli(svc, ['act', '[{"type":"type","element":2,"text":"once"}]', '--no-screenshot']);
+    assert.equal((await observe()).json.element_snapshot_id, 1);
+    const timeout = await write();
+    assert.equal(timeout.json.status, 'device_timeout');
+    assert.equal(timeout.json.requires_observation, true);
+    assert.equal(timeout.json.automatic_replay_allowed, false);
+    const sent = device.requests.at(-1);
+    assert.equal(sent.actions[0].ref, 'ax:1:2');
+    device.send('action.result', { call_id: sent.call_id, status: 'ok', executed: 1, post_ax_snapshot: snap(99) });
+    const stale = await write();
+    assert.equal(stale.json.status, 'stale_element_index');
+    assert.equal(device.requests.length, 2, 'no second dispatch, even after a late reply');
+    assert.equal((await observe()).json.element_snapshot_id, 2);
+  } finally { device.close(); await svc.stop(); }
+});

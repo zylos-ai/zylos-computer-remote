@@ -314,6 +314,9 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
     const finished = Date.now();
     const timing = { finished_at: new Date(finished).toISOString(), duration_ms: Math.max(0, finished - started), gateway_timing_ms: gatewayTiming() };
     if (r.error) {
+      // A lost reply may hide a completed mutation. Require a new observation
+      // before resolving any more element numbers in this session.
+      elementIndex.forget(strictState);
       if (r.error === 'capability_unavailable') {
         const refusal = capabilityRefusal(d.device_id, r.missing_capabilities);
         refusal.body.call_id = callId; refusal.body.gateway_timing_ms = gatewayTiming();
