@@ -337,6 +337,9 @@ export function buildBatchParams(p) {
 }
 
 const GUIDANCE = {
+  ambiguous_target: 'Multiple targets match. If read-only recovery is permitted, inspect error.details.window_candidates or use list_windows for the intended bundle. For a uniquely verified window use get_window with bundle_id, pid and window_id. For ambiguous elements obtain a fresh AX snapshot. Never guess or choose the first match. If still ambiguous, leave the target untouched. Do not replay input.',
+  stale_target: 'Discard stale IDs, handles, references and coordinates. If read-only recovery is permitted, rediscover the intended target with list_windows, bind its current pid and window_id with get_window and observe it again. Do not replay input or clear unresolved delivery or cleanup.',
+  stale_handle: 'Discard the expired handle. If read-only recovery is permitted, get_window for the verified current target and observe_window with its new handle. Do not replay input or clear unresolved delivery or cleanup.',
   screen_locked: 'Screen is locked（屏幕已锁定）. Wait for the owner to unlock the Mac locally, then bind and observe the target again. Do not unlock automatically or replay input.',
   device_offline: 'The Mac is offline (menu-bar app closed, Mac asleep, or no network). Do not retry in a loop; tell the owner and ask them to open Coco Computer Use.',
   device_timeout: 'Delivery and cleanup may be unknown. Do not replay the mutation or infer Pause. Inspect fresh state read-only; block the conflicting write resource until its outcome is known.',
@@ -459,6 +462,11 @@ export function interpretExecute(data, { save = saveScreenshot, captureBackend, 
       ...(sceneProof ? { capture_metadata: sceneProof } : {}),
     };
   }
-  if (!out.ok) out.agent_instruction = GUIDANCE[body.error?.code] || GUIDANCE[status] || GUIDANCE.error;
+  if (!out.ok) {
+    const code = body.error?.code;
+    // A window error never overrides a policy stop or pending approval.
+    const byStatus = Object.hasOwn(GUIDANCE, status) && status !== 'error' ? GUIDANCE[status] : null;
+    out.agent_instruction = byStatus || (Object.hasOwn(GUIDANCE, code) ? GUIDANCE[code] : GUIDANCE.error);
+  }
   return out;
 }
