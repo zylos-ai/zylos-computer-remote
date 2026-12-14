@@ -126,3 +126,12 @@ test('window contract preserves supported mouse buttons and matches native key b
     ['window_actions_v1', 'app_window_handles_v1', 'window_observation_v1', 'background_window_focus_field']);
   assert.deepEqual(requiredWindowCapabilities([{ type: 'get_app', bundle_id: 'example.app' }]), ['app_window_handles_v1']);
 });
+
+test('shared capture-only contract stays unavailable until the gateway supports its result guards', () => {
+  for (const action of [{ type: 'get_window', bundle_id: 'fixture.app' }, { type: 'observe_window', handle: 'bound' }]) {
+    const request = { ...action, capture_only: true };
+    assert.ok(requiredWindowCapabilities([request]).includes('exact_window_capture_only_v1'));
+    assert.throws(() => normalizeAction(request), /capture_only/);
+    assert.match(validateActions([request], 10), /capture_only/);
+  }
+});

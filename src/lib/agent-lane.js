@@ -17,6 +17,7 @@ import { StrictAxObservationScope, strictAxObservationFailure } from './strict-a
 import { sanitizeKeyboardDiagnosticResult, keyboardDiagnosticFailure } from './keyboard-diagnostics-result.js';
 import {sanitizeForegroundOwnerResult,foregroundOwnerFailure} from './foreground-owner-result.js';
 import crypto from 'node:crypto';
+import { ElementIndex, renderAxCompact, validateScreenshotOptions, POST_STATE_SNAPSHOT, SCREENSHOT_OPTIONS_CAPABILITY } from './compact-observe.js';
 import { sendJSON, readJSON } from './device-lane.js';
 import { CLOSE_UNPAIRED } from './hub.js';
 import { WINDOW_ACTIONS, normalizeWindowAction, requiredWindowCapabilities, DEVICE_CAPABILITY_ENFORCEMENT, rejectUnboundScrollPosition } from './window-actions.js';
@@ -70,6 +71,7 @@ export function validateActions(actions, maxBatch, targetApp = null) {
   for (const [i, a] of actions.entries()) {
     if (!a || typeof a !== 'object' || Array.isArray(a)) return `actions[${i}] must be an object`;
     try { rejectUnboundScrollPosition(a); } catch (error) { return `actions[${i}]: ${error.message}`; }
+    if (Object.hasOwn(a, 'capture_only')) return `actions[${i}].capture_only is not supported by this gateway`;
     if (Object.hasOwn(a, 'ax_read_only') && !['get_window', 'observe_window'].includes(a.type)) return `actions[${i}].ax_read_only is only supported by get_window and observe_window`;
     if (!ACTION_TYPES.has(a.type)) return `actions[${i}].type ${JSON.stringify(a.type)} is not supported`;
     if (Object.hasOwn(a, 'scroll_unit')) return `actions[${i}] scroll_unit is supported only on a bound act_window scroll action`;
@@ -170,6 +172,7 @@ function capabilityRefusal(deviceId, missing) {
 }
 
 export function createAgentLane({ cfg, store, codes, hub, token, log, history, enrollment, now = Date.now }) {
+  const elementIndex = new ElementIndex();
   function deviceView(d) {
     const c = hub.live(d.device_id);
     return {
@@ -237,6 +240,26 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
     if (p.target_app !== undefined && (typeof p.target_app !== 'string' || !p.target_app.trim())) {
       return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_target_app', message: 'target_app must be a non-empty string' } };
     }
+    if (p.post_state !== undefined && !['ax', 'none'].includes(p.post_state)) return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_actions', message: 'post_state must be ax|none' } };
+    if (p.compact !== undefined && typeof p.compact !== 'boolean') return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_actions', message: 'compact must be a boolean' } };
+    const shotOptionsError = validateScreenshotOptions(p.screenshot_options);
+    if (shotOptionsError) return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_actions', message: shotOptionsError } };
+    // element:i -> ref of the latest snapshot in this connection+session.
+    const conn = hub.live(d.device_id);
+    const t = now();
+    const priorSession = hub.sessions.get(d.device_id);
+    const activeId = priorSession && t - priorSession.lastUsed < cfg.sessionIdleMs ? priorSession.id : null;
+    try { actions = elementIndex.resolve(actions, d.device_id, strictAxScope.state(conn, activeId), activeId); }
+    catch (error) { return { device_id: d.device_id, status_code: 400, body: { error: error.code || 'invalid_actions', message: error.message } }; }
+    const userActionCount = Array.isArray(actions) ? actions.length : 0;
+    let postStateAppended = false;
+    // The Desktop already captures a target-bound post_ax_snapshot after
+    // semantic mutations. Avoid a second walk of the unrelated foreground.
+    if (body.action === 'computer.batch' && p.post_state === 'ax' && Array.isArray(actions) && actions.length > 0 && actions.length < cfg.maxBatch
+      && !actions.some(a => WINDOW_ACTIONS.has(a?.type) || ['get_foreground_owner', 'ax_action', 'ax_type', 'ax_set_value'].includes(a?.type)) && actions.at(-1)?.type !== 'ax_snapshot') {
+      actions = [...actions, { ...POST_STATE_SNAPSHOT }];
+      postStateAppended = true;
+    }
     const invalid = validateActions(actions, cfg.maxBatch, p.target_app);
     if (invalid) return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_actions', message: invalid } };
     if(actions.some(a=>a.type==='get_foreground_owner')&&(actions.length!==1||p.target_app!==undefined
@@ -251,7 +274,6 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
       || p.required_capabilities.length > 64 || p.required_capabilities.some(c => typeof c !== 'string' || !/^[a-z][a-z0-9_]{0,127}$/.test(c)))) {
       return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_actions', message: 'required_capabilities must be bounded capability names' } };
     }
-    const conn = hub.live(d.device_id);
     try { actions = strictAxScope.prepare(conn, hub.sessions.get(d.device_id)?.id, actions); }
     catch (error) { return {device_id:d.device_id,status_code:400,body:{status:'error',executed:0,
       error:{code:error.code || 'bad_request',message:error.message},delivery_state:'not_sent',automatic_replay_allowed:false,
@@ -261,7 +283,6 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
     if (missing.length) {
       return capabilityRefusal(d.device_id, missing);
     }
-    const t = now();
     const s = hub.session(d.device_id, actions.length, t);
     if (s.rateLimited) return { device_id: d.device_id, status_code: 429, body: { error: 'rate_limited' } };
 
@@ -277,6 +298,7 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
       ...(policy ? { interaction_policy: policy } : {}),
       ...(required.length ? { required_capabilities: required } : {}),
       screenshot_after: screenshotAfter,
+      ...(p.screenshot_options && conn?.capabilities?.includes(SCREENSHOT_OPTIONS_CAPABILITY) ? { screenshot_options: p.screenshot_options } : {}),
       ...(p.authorization_wait_ms !== undefined ? { authorization_wait_ms: p.authorization_wait_ms } : {}),
     };
     const started = Date.now();
@@ -321,7 +343,34 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
     catch {r.result=foregroundOwnerFailure(r.result);}
     const status = typeof r.result.status === 'string' ? r.result.status : 'error';
     diagnostic(log, 'execute_result', { ...context, ...timing, ...resultDiagnostic(r.result) });
-    return { device_id: d.device_id, status_code: mapResultStatus(status), body: { ...r.result, call_id: callId, session_id: s.id, gateway_timing_ms: gatewayTiming() } };
+    const out = { ...r.result, call_id: callId, session_id: s.id };
+    if (postStateAppended) {
+      // The appended read-only snapshot is gateway bookkeeping: report the
+      // agent's own batch length. Preserve every device error and input barrier.
+      if (Number.isInteger(out.executed)) out.executed = Math.min(out.executed, userActionCount);
+      if (status !== 'ok' && out.executed === userActionCount && !out.ax_snapshot && !out.post_ax_snapshot) {
+        out.post_state_error = out.error || { code: status };
+      }
+    }
+    if (p.screenshot_options !== undefined) {
+      const options = p.screenshot_options, shot = out.screenshot;
+      out.screenshot_options_applied = !!shot && !!conn?.capabilities?.includes(SCREENSHOT_OPTIONS_CAPABILITY)
+        && (!options.format || shot.mime === 'image/' + options.format)
+        && (!options.max_edge || Math.max(shot.width, shot.height) <= options.max_edge);
+    }
+    const current = conn && hub.live(d.device_id) === conn && hub.sessions.get(d.device_id)?.id === s.id
+      && strictAxScope.state(conn, s.id) === strictState;
+    const recorded = current && status === 'ok' && !out.requires_observation
+      && elementIndex.record(d.device_id, strictState, s.id, out);
+    if (!recorded && (status !== 'ok' || out.requires_observation || p.post_state === 'ax')) elementIndex.forget(strictState);
+    if (recorded && p.compact === true) {
+      out.ax_text = renderAxCompact(recorded.snapshot);
+      out.ax_changes = recorded.changes;
+      out.element_snapshot_id = recorded.snapshot.snapshot_id ?? null;
+      delete out.ax_snapshot; delete out.post_ax_snapshot;
+    }
+    out.gateway_timing_ms = gatewayTiming();
+    return { device_id: d.device_id, status_code: mapResultStatus(status), body: out };
   }
 
   async function execute(body) {
