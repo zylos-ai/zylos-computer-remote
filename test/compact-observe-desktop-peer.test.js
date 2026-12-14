@@ -7,7 +7,10 @@ import { startService, cli, sleep } from './helpers.js';
 
 const peerRoot = process.env.COMPUTER_REMOTE_DESKTOP_PEER_ROOT;
 
-test('indexed input reuses the Desktop post-state and preserves its unverified cleanup barrier',
+for (const protectedOwner of [false, true]) {
+test(protectedOwner
+  ? 'protected foreground refusal reaches the CLI as policy, without a fallback or replay'
+  : 'indexed input reuses the Desktop post-state and preserves its unverified cleanup barrier',
   { skip: !peerRoot && 'Set COMPUTER_REMOTE_DESKTOP_PEER_ROOT to intended desktop checkout' }, async () => {
     const load = file => import(pathToFileURL(path.join(peerRoot, 'src/core', file)).href);
     const { AppController } = await load('controller.js');
@@ -28,6 +31,13 @@ test('indexed input reuses the Desktop post-state and preserves its unverified c
       if (method === 'semantic_describe') return node;
       if (method === 'semantic_action') {
         mutations.push(params);
+        if (protectedOwner) {
+          throw Object.assign(new Error('Foreground owner protected'), {
+            code: 'blocked_by_policy',
+            details: { preflight_code: 'blocked_by_policy', preflight_stage: 'before_focus_sample',
+              delivery_state: 'not_sent', ax_actions_attempted: 0, events_posted: 0, automatic_replay_allowed: false },
+          });
+        }
         return { ok: true, mechanism: 'AXPress', delivery: 'delivered_unverified' };
       }
       throw new Error('Unexpected method ' + method);
@@ -47,6 +57,20 @@ test('indexed input reuses the Desktop post-state and preserves its unverified c
       assert.equal(first.code, 0, JSON.stringify(first.json));
       assert.match(first.json.ax_text, /\[0\] Button "Details"/);
       const second = await act([{ type: 'click', element: 0, snapshot_id: first.json.element_snapshot_id }]);
+      if (protectedOwner) {
+        assert.notEqual(second.code, 0);
+        assert.equal(second.json.status, 'blocked_by_policy');
+        assert.equal(second.json.status_code, 403);
+        assert.equal(second.json.error.code, 'blocked_by_policy');
+        assert.equal(second.json.executed, 0);
+        assert.equal(second.json.error.details.events_posted, 0);
+        assert.equal(second.json.task_continuation.automatic_replay_allowed, false);
+        assert.equal(second.json.task_continuation.current_resource_mutation_allowed, false);
+        assert.match(second.json.agent_instruction, /protected foreground/);
+        assert.match(second.json.agent_instruction, /Do not retry/);
+        assert.deepEqual(mutations, [{ ref: 'ax:1:123:button', action: 'press' }]);
+        return;
+      }
       assert.equal(second.code, 0, JSON.stringify(second.json));
       assert.equal(second.json.requires_observation, true);
       assert.equal(second.json.delivery_summary.batch_state, 'cleanup_unverified');
@@ -61,3 +85,4 @@ test('indexed input reuses the Desktop post-state and preserves its unverified c
       await svc.stop();
     }
   });
+}

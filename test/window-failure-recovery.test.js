@@ -60,3 +60,17 @@ test('real CLI returns ambiguous candidates without redispatch or guessing', asy
     await svc.stop();
   }
 });
+
+test('legacy policy preflight narrows guidance without rewriting the original failure or overriding Pause', () => {
+  const details = { preflight_code: 'blocked_by_policy', delivery_state: 'not_sent', automatic_replay_allowed: false };
+  const body = { status: 'error', error: { code: 'internal', details } };
+  const result = interpretExecute({ status_code: 500, body });
+  assert.equal(result.status, 'error');
+  assert.equal(result.error.code, 'internal');
+  assert.match(result.agent_instruction, /protected foreground/);
+  assert.match(result.agent_instruction, /Do not retry/);
+  const paused = interpretExecute({ status_code: 500, body: { ...body, status: 'paused' } });
+  assert.match(paused.agent_instruction, /Do not auto-Resume/);
+  const other = interpretExecute({ status_code: 500, body: { status: 'error', error: { code: 'internal' } } });
+  assert.doesNotMatch(other.agent_instruction, /protected foreground/);
+});

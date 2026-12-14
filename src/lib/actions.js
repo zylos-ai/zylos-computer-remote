@@ -348,7 +348,7 @@ const GUIDANCE = {
   rate_limited: 'Too many actions this minute. Wait ~60s or batch fewer, larger steps.',
   denied_by_user: 'The owner rejected this action on the Mac. Do not retry it; ask the owner how to proceed or change plan.',
   needs_app_grant: 'The target app is not authorized yet; the owner was asked on the Mac. Tell the owner, wait for them to allow it, then retry once.',
-  blocked_by_policy: 'This app/action is blocked by local policy (Terminal, password managers, System Settings, password fields). Do not retry; pick another approach.',
+  blocked_by_policy: 'This action is blocked by local policy. Check the target, secure fields and any protected foreground app. Do not retry, change focus or bypass protection. Wait for the owner and observe again before planning new input.',
   paused: 'The owner paused or stopped Computer Use. Do not auto-Resume; wait for explicit user recovery.',
   error: 'The Mac failed to run the action. Take a fresh screenshot and re-plan; do not repeat blindly.',
   invalid_actions: 'The batch was rejected as invalid; fix the actions per the message.',
@@ -466,7 +466,14 @@ export function interpretExecute(data, { save = saveScreenshot, captureBackend, 
     const code = body.error?.code;
     // A window error never overrides a policy stop or pending approval.
     const byStatus = Object.hasOwn(GUIDANCE, status) && status !== 'error' ? GUIDANCE[status] : null;
-    out.agent_instruction = byStatus || (Object.hasOwn(GUIDANCE, code) ? GUIDANCE[code] : GUIDANCE.error);
+    // Older Desktop builds wrap a native policy refusal in an internal error.
+    // Keep the original receipt and only narrow the guidance for this case.
+    const details = body.error?.details;
+    const policyPreflight = status === 'error' && code === 'internal'
+      && details?.preflight_code === 'blocked_by_policy'
+      && details.delivery_state === 'not_sent' && details.automatic_replay_allowed === false;
+    const guidanceCode = policyPreflight ? 'blocked_by_policy' : code;
+    out.agent_instruction = byStatus || (Object.hasOwn(GUIDANCE, guidanceCode) ? GUIDANCE[guidanceCode] : GUIDANCE.error);
   }
   return out;
 }
