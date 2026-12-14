@@ -1,5 +1,11 @@
 # Changelog
 
+## [Unreleased]
+
+- Add compact AX observation (`--observe ax`, `compact`, `post_state:"ax"`): numbered AX text plus a change summary instead of full snapshot JSON / screenshot.
+- Add element-indexed actions (`element: i`) resolved by the gateway onto refs of the latest snapshot in the same connection+session; stale indexes are refused before dispatch.
+- Forward `screenshot_options` (`max_edge`, `format: jpeg`, `quality`) only to clients advertising `screenshot_options_v1`; CLI `--shot-edge` / `--jpeg`.
+
 ## [0.1.7] - 2026-12-02
 
 - Add Workspace enrollment with signed device proof, authenticated online confirmation, and scoped revocation.

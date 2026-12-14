@@ -69,7 +69,10 @@ function clean(record) {
     effect_verified: feedback(record?.effect_feedback)?.verdict === 'verified', automatic_replay_allowed: false, requires_fresh_observation: true };
 }
 export function historyRecord({ deviceId, actions, result, app, policy, verificationContext, now = Date.now() }) {
-  const d = resultDiagnostic(result);
+  // Gateway refusals and transport errors use a string code, unlike client
+  // results. Pass both through the same allowlist without changing the wire.
+  const d = resultDiagnostic(typeof result?.error === 'string' && result.status === undefined
+    ? { ...result, status: 'error', error: { code: result.error } } : result);
   return clean({ history_id: crypto.randomUUID(), verification_context: verificationContext, call_id: result?.call_id, session_id: result?.session_id, device_id: deviceId, recorded_at_ms: now,
     app_bundles: [app, ...(Array.isArray(actions) ? actions : []).slice(0, 10).map(a => a?.bundle_id), result?.window_handle?.target?.bundle_id, result?.observation?.target?.bundle_id, ...(Array.isArray(result?.action_results) ? result.action_results : []).slice(0,10).flatMap(r => [r?.target?.bundle_id, addressedSemanticBundle(r)])].filter(Boolean), interaction_policy: policy, actions: actionKinds(actions).map((a,i) => ({ ...(actions?.[i]?.type?.startsWith('file_') && TYPES.includes(actions[i].type) ? {type:actions[i].type,...(actions[i].type==='file_upload'?{operation:actions[i].operation}:{})} : a), ...(a.type === 'type' && ['auto','foreground'].includes(actions?.[i]?.delivery_mode) ? { delivery_mode: actions[i].delivery_mode } : {}), ...(a.type === 'act_window' && ['press','paste'].includes(a.action) && ['auto','foreground'].includes(actions?.[i]?.action?.delivery_mode) ? { delivery_mode: actions[i].action.delivery_mode } : {}) })),
     status: d.status, error_code: d.error_code, executed: d.executed, receipts: d.receipts,

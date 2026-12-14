@@ -10,6 +10,7 @@ import { exactCaptureMetadata, exactCaptureFailure, exactCaptureDiagnostics } fr
 // scroll_direction, ...) are mapped onto them.
 
 import fs from 'node:fs';
+import { validateElementFields, validateScreenshotOptions } from './compact-observe.js';
 import { maskedCaptureMetadata } from './masked-capture-metadata.js';
 import os from 'node:os';
 import path from 'node:path';
@@ -127,7 +128,26 @@ export function normalizeAction(a, i = 0) {
   rejectUnboundScrollPosition({ ...a, type: t });
   if (Object.hasOwn(a, 'scroll_unit')) throw bad('scroll_unit is supported only on a bound act_window scroll action');
   if (t !== 'act_window' && Object.hasOwn(a.action || {}, 'scroll_unit')) throw bad('scroll_unit is supported only on a bound act_window scroll action');
+  if (Object.hasOwn(a, 'capture_only')) throw bad('capture_only is not supported by this gateway');
   if (Object.hasOwn(a, 'ax_read_only') && !['get_window', 'observe_window'].includes(t)) throw bad('ax_read_only is only supported by get_window and observe_window');
+  if (Object.hasOwn(a, 'element')) {
+    validateElementFields(a, i);
+    // Element-indexed addressing: the gateway maps the index onto the ref of
+    // the latest AX snapshot in this session (see compact-observe.js).
+    if (!Number.isInteger(a.element) || a.element < 0) throw bad(`actions[${i}].element must be a non-negative integer`);
+    const base = { element: a.element, ...normalizeExpect(a, i), ...(Number.isInteger(a.snapshot_id) ? { snapshot_id: a.snapshot_id } : {}) };
+    switch (t) {
+      case 'click': case 'left_click': return { type: 'click', ...base };
+      case 'ax_action': return { type: 'ax_action', ...base, action: a.ax_action ?? a.name ?? (a.type ? a.action : undefined) ?? 'press' };
+      case 'type': case 'ax_type':
+        if (typeof a.text !== 'string' || a.text === '') throw bad(`actions[${i}] type needs non-empty text`);
+        return { type: 'type', ...base, text: a.text };
+      case 'ax_set_value':
+        if (typeof a.value !== 'string') throw bad(`actions[${i}] ax_set_value needs value`);
+        return { type: 'ax_set_value', ...base, value: a.value };
+      default: throw bad(`actions[${i}] ${t} does not accept element; use click, type, ax_action or ax_set_value`);
+    }
+  }
   if (WINDOW_ACTIONS.has(t)) return normalizeWindowAction({ ...a, type: t });
   switch (t) {
     case 'screenshot': return { type: 'screenshot' };
@@ -295,6 +315,19 @@ export function buildBatchParams(p) {
   if (p.target_app !== undefined) out.target_app = p.target_app;
   if (p.task_hint) out.task_hint = String(p.task_hint);
   if (p.screenshot_after === false) out.screenshot_after = false;
+  if (p.post_state !== undefined) {
+    if (!['ax', 'none'].includes(p.post_state)) throw bad('post_state must be ax|none');
+    out.post_state = p.post_state;
+  }
+  if (p.compact !== undefined) {
+    if (typeof p.compact !== 'boolean') throw bad('compact must be a boolean');
+    out.compact = p.compact;
+  }
+  if (p.screenshot_options !== undefined) {
+    const err = validateScreenshotOptions(p.screenshot_options);
+    if (err) throw bad(err);
+    out.screenshot_options = p.screenshot_options;
+  }
   if (p.authorization_wait_ms !== undefined) {
     if (!Number.isInteger(p.authorization_wait_ms) || p.authorization_wait_ms < 0 || p.authorization_wait_ms > 60000) throw bad('authorization_wait_ms must be an integer from 0 to 60000');
     out.authorization_wait_ms = p.authorization_wait_ms;
@@ -304,6 +337,9 @@ export function buildBatchParams(p) {
 }
 
 const GUIDANCE = {
+  ambiguous_target: 'Multiple targets match. If read-only recovery is permitted, inspect error.details.window_candidates or use list_windows for the intended bundle. For a uniquely verified window use get_window with bundle_id, pid and window_id. For ambiguous elements obtain a fresh AX snapshot. Never guess or choose the first match. If still ambiguous, leave the target untouched. Do not replay input.',
+  stale_target: 'Discard stale IDs, handles, references and coordinates. If read-only recovery is permitted, rediscover the intended target with list_windows, bind its current pid and window_id with get_window and observe it again. Do not replay input or clear unresolved delivery or cleanup.',
+  stale_handle: 'Discard the expired handle. If read-only recovery is permitted, get_window for the verified current target and observe_window with its new handle. Do not replay input or clear unresolved delivery or cleanup.',
   screen_locked: 'Screen is locked（屏幕已锁定）. Wait for the owner to unlock the Mac locally, then bind and observe the target again. Do not unlock automatically or replay input.',
   device_offline: 'The Mac is offline (menu-bar app closed, Mac asleep, or no network). Do not retry in a loop; tell the owner and ask them to open Coco Computer Use.',
   device_timeout: 'Delivery and cleanup may be unknown. Do not replay the mutation or infer Pause. Inspect fresh state read-only; block the conflicting write resource until its outcome is known.',
@@ -312,7 +348,7 @@ const GUIDANCE = {
   rate_limited: 'Too many actions this minute. Wait ~60s or batch fewer, larger steps.',
   denied_by_user: 'The owner rejected this action on the Mac. Do not retry it; ask the owner how to proceed or change plan.',
   needs_app_grant: 'The target app is not authorized yet; the owner was asked on the Mac. Tell the owner, wait for them to allow it, then retry once.',
-  blocked_by_policy: 'This app/action is blocked by local policy (Terminal, password managers, System Settings, password fields). Do not retry; pick another approach.',
+  blocked_by_policy: 'This action is blocked by local policy. Check the target, secure fields and any protected foreground app. Do not retry, change focus or bypass protection. Wait for the owner and observe again before planning new input.',
   paused: 'The owner paused or stopped Computer Use. Do not auto-Resume; wait for explicit user recovery.',
   error: 'The Mac failed to run the action. Take a fresh screenshot and re-plan; do not repeat blindly.',
   invalid_actions: 'The batch was rejected as invalid; fix the actions per the message.',
@@ -359,7 +395,7 @@ export function interpretExecute(data, { save = saveScreenshot, captureBackend, 
   const out = { ok: statusCode === 200 && status === 'ok', status_code: statusCode, status };
   if (body.executed !== undefined) out.executed = body.executed;
   if (body.phase_timing_ms !== undefined) out.phase_timing_ms = safePhaseTiming(body.phase_timing_ms);
-  for (const key of ['call_id', 'session_id', 'history', 'gateway_timing_ms', 'effect_reconciliation', 'diagnostics', 'recovery', 'incident', 'policy_contract', 'task_continuation', 'foreground_context', 'capabilities', 'gateway_capabilities', 'client_state', 'execution', 'dispatch_state', 'delivery_summary', 'requires_observation', 'automatic_replay_allowed', 'retry_input']) {
+  for (const key of ['call_id', 'session_id', 'history', 'gateway_timing_ms', 'effect_reconciliation', 'diagnostics', 'recovery', 'incident', 'policy_contract', 'task_continuation', 'foreground_context', 'capabilities', 'gateway_capabilities', 'client_state', 'execution', 'dispatch_state', 'delivery_summary', 'requires_observation', 'automatic_replay_allowed', 'retry_input', 'ax_text', 'ax_changes', 'element_snapshot_id', 'post_state_error', 'screenshot_options_applied']) {
     if (body[key] !== undefined) out[key] = body[key];
   }
   if (body.native_outcomes !== undefined) out.native_outcomes = safeNativeOutcomes(body.native_outcomes, { includeBundle: true });
@@ -426,6 +462,18 @@ export function interpretExecute(data, { save = saveScreenshot, captureBackend, 
       ...(sceneProof ? { capture_metadata: sceneProof } : {}),
     };
   }
-  if (!out.ok) out.agent_instruction = GUIDANCE[body.error?.code] || GUIDANCE[status] || GUIDANCE.error;
+  if (!out.ok) {
+    const code = body.error?.code;
+    // A window error never overrides a policy stop or pending approval.
+    const byStatus = Object.hasOwn(GUIDANCE, status) && status !== 'error' ? GUIDANCE[status] : null;
+    // Older Desktop builds wrap a native policy refusal in an internal error.
+    // Keep the original receipt and only narrow the guidance for this case.
+    const details = body.error?.details;
+    const policyPreflight = status === 'error' && code === 'internal'
+      && details?.preflight_code === 'blocked_by_policy'
+      && details.delivery_state === 'not_sent' && details.automatic_replay_allowed === false;
+    const guidanceCode = policyPreflight ? 'blocked_by_policy' : code;
+    out.agent_instruction = byStatus || (Object.hasOwn(GUIDANCE, guidanceCode) ? GUIDANCE[guidanceCode] : GUIDANCE.error);
+  }
   return out;
 }
