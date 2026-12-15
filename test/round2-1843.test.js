@@ -315,3 +315,41 @@ test('bare cancel is its own origin (499), not user control or Mac failure; expl
     assert.equal(stopped.json.failure_origin, 'user_control');
   } finally { device.close(); await svc.stop(); }
 });
+
+// --- momo review round 3 of #19: full executionReceipt sweep ---
+test('pending/unknown background tail and other in-progress receipt evidence are never retryable', async () => {
+  const { svc, device } = await paired();
+  const act = () => cli(svc, ['act', '[{"type":"click","x":1,"y":1}]', '--no-screenshot']);
+  const stepWith = (execution, extra = {}) => () => ({ status: 'error', executed: 0, error: { code: 'foreground_resource_busy' },
+    action_results: [{ type: 'click', execution: { delivery_state: 'not_sent', ...execution }, ...extra }] });
+  const cases = {
+    repro: stepWith({ cleanup: { attempted: false, completed: null }, background_tail: { pending: true, restoration_verified: false } }),
+    tail_unknown: stepWith({ cleanup: { attempted: false, completed: true }, background_tail: { pending: null, state: 'unknown', restoration_verified: false } }),
+    tx_tail: stepWith({ cleanup: { attempted: false, completed: true } }, { transaction: { background_tail: { pending: true } } }),
+    top_tail: () => ({ status: 'error', executed: 0, error: { code: 'foreground_resource_busy' },
+      execution: { delivery_state: 'not_sent', cleanup: { attempted: false, completed: true }, background_tail: { pending: false, restoration_verified: false } } }),
+    cleanup_null: stepWith({ cleanup: { attempted: false, completed: null } }),
+    cleanup_recheck: stepWith({ cleanup: { attempted: false, completed: true }, cleanup_recheck: { version: 1, state: 'awaiting_observation' } }),
+    key_pairs: stepWith({ cleanup: { attempted: false, completed: true }, native_key_pairs: { release_unresolved: true } }),
+    events: stepWith({ cleanup: { attempted: false, completed: true }, events_posted_minimum: 1 }),
+    continuation: stepWith({ cleanup: { attempted: false, completed: true }, continuation: { disposition: 'stop_and_report', task_continuation_allowed: false } }),
+    focus_guard: stepWith({ cleanup: { attempted: false, completed: true } }, { transaction: { cua_focus_protection: { selected: true, worker_done: false } } }),
+    restoration: stepWith({ cleanup: { attempted: false, completed: true } }, { transaction: { restoration: { attempted: true, succeeded: false } } }),
+  };
+  try {
+    for (const [name, respond] of Object.entries(cases)) {
+      device.respond = respond;
+      const r = await act();
+      assert.equal(r.json.status_code, 409, name);
+      assert.equal(r.json.retryable, undefined, name);
+    }
+    for (const clean of [
+      { cleanup: { attempted: false, completed: true } },
+      { cleanup: { attempted: false, completed: null, requirement: 'not_required' } },
+      { cleanup: { attempted: false, completed: true }, background_tail: { pending: false, state: 'not_pending', restoration_verified: true } },
+    ]) {
+      device.respond = stepWith(clean);
+      assert.equal((await act()).json.retryable, true, JSON.stringify(clean));
+    }
+  } finally { device.close(); await svc.stop(); }
+});

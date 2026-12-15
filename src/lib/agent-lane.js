@@ -175,16 +175,34 @@ export function failureOrigin(statusCode) {
   return { 409: 'mac_precondition', 422: 'mac_precondition', 423: 'user_control', 499: 'cancelled', 500: 'mac_execution' }[statusCode];
 }
 
-// Desktop receipt shapes (action-receipt.js): cleanup {attempted, completed},
-// transaction.guard_cleanup / restoration, error.details.cleanup_recheck.
+// Desktop receipt shapes (action-receipt.js executionReceipt): any evidence of
+// in-progress, unconfirmed or unknown native state makes a result non-retryable.
+// Looked up on the object itself, its execution, transaction and error details.
+function scopeUnresolved(e) {
+  if (!e || typeof e !== 'object') return false;
+  const c = e.cleanup;
+  // Cleanup must be confirmed (completed:true) or explicitly not required;
+  // attempted:false + completed:null is unconfirmed.
+  if (c && typeof c === 'object' && c.completed !== true && c.requirement !== 'not_required') return true;
+  const g = e.guard_cleanup;
+  if (g && (g.completed === false || g.target_cleanup_completed === false || g.owner_tail_pending === true)) return true;
+  const t = e.background_tail;
+  if (t && typeof t === 'object' && (t.pending !== false || (t.restoration_verified !== true && t.state !== 'not_required'))) return true;
+  const r = e.restoration;
+  if (r && typeof r === 'object' && (r.pending === true || r.restoration_verified === false || (r.attempted === true && r.succeeded !== true))) return true;
+  if (e.cleanup_recheck) return true;
+  const f = e.cua_focus_protection;
+  if (f?.selected === true && (f.finish_wait_timed_out !== false || f.worker_done !== true || f.tail_pending === true
+    || f.theft_cleanup_pending === true || f.owner_restoration_verified === false)) return true;
+  const k = e.native_key_pairs;
+  if (k && (k.release_unresolved === true || k.evidence_valid === false || k.down_post_entered !== k.down_post_returned)) return true;
+  if ((Number.isSafeInteger(e.events_posted) && e.events_posted > 0) || (Number.isSafeInteger(e.events_posted_minimum) && e.events_posted_minimum > 0)) return true;
+  if (e.continuation && (e.continuation.disposition === 'stop_and_report' || e.continuation.task_continuation_allowed === false)) return true;
+  return e.restoration_pending === true;
+}
 function cleanupUnresolved(r) {
   if (!r || typeof r !== 'object') return false;
-  const tx = r.transaction || {};
-  const bad = c => c && typeof c === 'object' && (c.completed === false || (c.attempted === true && c.completed !== true));
-  return bad(r.cleanup) || bad(r.execution?.cleanup) || bad(tx.guard_cleanup)
-    || tx.guard_cleanup?.target_cleanup_completed === false || tx.guard_cleanup?.owner_tail_pending === true
-    || tx.restoration?.pending === true || tx.restoration?.restoration_verified === false
-    || r.restoration_pending === true || r.error?.details?.cleanup_recheck?.state === 'awaiting_observation';
+  return [r, r.execution, r.transaction, r.result?.transaction, r.error?.details, r.details].some(scopeUnresolved);
 }
 
 // Retryable only when nothing could have been delivered, cleanup/restoration
