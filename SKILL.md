@@ -80,11 +80,20 @@ node $C screenshot --shot-edge 960 --jpeg=60                       # smaller ima
   (+/- lines vs the previous snapshot in this session) and no screenshot; the gateway
   reuses the Desktop semantic post-action snapshot. For ordinary actions with room in the
   batch, it appends one read-only `ax_snapshot`. Bound-window diagnostics stay separate.
-  Other modes are `shot` (default), `both` and `none`.
+  Other modes are `shot` (default), `both` and `none`. With current Desktop the text follows
+  the real tree (grouped by window, indented by parent) and keeps the original numbers; a
+  truncated tree shows Desktop's reason, e.g. `(truncated: reason=node_limit nodes_pending=12 max_nodes=256)`.
 - `element: i` addresses node `i` of the **latest** snapshot of this session (click → AX press,
   type → AX type, `ax_set_value`). Pass `snapshot_id` (= `element_snapshot_id`) to fail fast if a
-  newer snapshot replaced it. Stale indexes are refused before reaching the Mac; refs are
-  still validated on the Mac.
+  newer snapshot replaced it. Stale indexes are refused locally (`stale_element_index`,
+  status 409, `failure_origin: gateway_precheck`, nothing sent): observe again, never replay.
+  Refs are still validated on the Mac.
+- After a write in the same batch, an auto-mode `type` needs a `window_id`, `ref` or `element`
+  (or explicit `delivery_mode:"foreground"`); otherwise the whole batch is refused before
+  dispatch (`batch_target_required`, 422, zero steps). Split the batch and observe first.
+- Status codes: 409/422 with `failure_origin: mac_precondition` = stale or invalid target on
+  the Mac (`retryable: true` after a fresh observation); 500 `mac_execution` = the Mac really
+  failed a step. Native keyboard steps report `keyboard_timing_ms` per step.
 - Substitute the observed index and snapshot ID in the example. Keep dependent steps
   separate when the first changes the target. If `requires_observation` is true, do
   not replay input. Inspect the result and confirm cleanup before a fresh plan.

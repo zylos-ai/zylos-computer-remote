@@ -319,7 +319,7 @@ async function main() {
     const outcome = result.ok === false ? 'device_error' : 'success';
     if (timing.enabled) {
       timer.measure('serialization_preflight', () => JSON.stringify(result, null, 2));
-      result.cli_timing = timer.record(cmd, timing.workflow, outcome, result.call_id);
+      result.cli_timing = timer.record(cmd, timing.workflow, outcome, result.call_id, result.keyboard_timing_ms);
     }
     console.log(JSON.stringify(result, null, 2));
     // Let stdout drain naturally: immediate exit can truncate large piped observations.

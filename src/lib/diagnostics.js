@@ -87,6 +87,7 @@ export function resultDiagnostic(result) {
       cleanup_completed: typeof r.execution?.cleanup?.completed === 'boolean' ? r.execution.cleanup.completed : null,
       requires_observation: r.requires_observation === true,
       continuation: safeContinuation(r.execution?.continuation),
+      keyboard_timing_ms: safeKeyboardTiming(r.transaction?.keyboard_timing_ms),
       };
     }) };
 }
@@ -229,6 +230,28 @@ function nativeOutcomeSummary(value) {
   return { count: outcomes.length, awaiting_native: outcomes.filter(outcome => outcome.state === 'awaiting_native').length,
     mutation_blocked: outcomes.filter(outcome => outcome.mutation_blocked === true).length,
     native_request_ids: outcomes.map(outcome => outcome.native_request_id).filter(id => id !== null).slice(0, 64) };
+}
+
+// Desktop native keyboard receipts: transaction.keyboard_timing_ms per step.
+// Phases are disjoint and sum to total (input + Enter timing). Content-free.
+export const KEYBOARD_TIMING_PHASES = ['plan', 'focus_preparation', 'guarded_delivery', 'cleanup', 'total'];
+export function safeKeyboardTiming(value) {
+  if (!value || typeof value !== 'object' || Array.isArray(value)) return null;
+  const out = {};
+  for (const key of KEYBOARD_TIMING_PHASES) {
+    if (Number.isFinite(value[key]) && value[key] >= 0 && value[key] <= 86_400_000) out[key] = value[key];
+  }
+  return Object.keys(out).length ? out : null;
+}
+/** [{step, type, plan, ...}] for every action result carrying keyboard timing. */
+export function keyboardTimingSteps(actionResults) {
+  if (!Array.isArray(actionResults)) return [];
+  const steps = [];
+  actionResults.slice(0, 64).forEach((r, i) => {
+    const timing = safeKeyboardTiming(r?.transaction?.keyboard_timing_ms);
+    if (timing) steps.push({ step: Number.isInteger(r?.index) && r.index >= 0 ? r.index : i, type: pick(r?.type, ACTIONS) || 'unknown', ...timing });
+  });
+  return steps;
 }
 
 // Durations are independently measured, inclusive phases; they are not additive

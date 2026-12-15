@@ -137,13 +137,56 @@ export function validateActions(actions, maxBatch, targetApp = null) {
   return '';
 }
 
+// Mac refused a step because its target/reference/observation was no longer
+// valid (or the request was malformed). These are recoverable by observing
+// again or fixing the request; they are not native execution failures.
+export const MAC_PRECONDITION_CODES = new Set(['stale_ref', 'stale_target', 'stale_handle', 'stale_observation',
+  'ambiguous_target', 'capture_geometry_mismatch', 'element_not_found', 'window_not_found', 'busy', 'foreground_resource_busy']);
+export const MAC_REQUEST_CODES = new Set(['bad_request', 'invalid_actions']);
+
 /** action.result.status -> HTTP-ish status_code (cws-connect mapDeviceResultStatus). */
-export function mapResultStatus(status) {
+export function mapResultStatus(status, code) {
   switch (status) {
     case 'ok': return 200;
     case 'denied_by_user': case 'needs_app_grant': case 'blocked_by_policy': return 403;
+    case 'error':
+      if (MAC_PRECONDITION_CODES.has(code)) return 409;
+      if (MAC_REQUEST_CODES.has(code)) return 422;
+      return 500;
     default: return 500;
   }
+}
+
+/** 409/422 = re-observe or fix the request; 500 = the Mac really failed to run a step. */
+export function failureOrigin(statusCode) {
+  return statusCode === 409 || statusCode === 422 ? 'mac_precondition' : statusCode === 500 ? 'mac_execution' : undefined;
+}
+
+// Rejected by this gateway before anything was dispatched to the Mac.
+function localRejection(deviceId, statusCode, code, message, extra = {}) {
+  return { device_id: deviceId, status_code: statusCode, body: { error: code, message, executed: 0,
+    failure_origin: 'gateway_precheck', rejected_locally: true, dispatch_state: 'not_sent',
+    automatic_replay_allowed: false, ...extra } };
+}
+
+// Aligned with Desktop: after an earlier write in the same batch, focus may have
+// moved (e.g. a new document opened). An auto-mode `type` must then name its
+// target: a window_id, a ref, or an element index (resolved to a ref).
+// Explicit foreground typing stays allowed.
+const READ_ONLY_ACTIONS = new Set(['get_foreground_owner', 'get_app', 'get_window', 'observe_window', 'screenshot',
+  'list_apps', 'list_windows', 'wait', 'ax_inspect', 'ax_snapshot', 'ax_wait', 'ax_verify']);
+export function untargetedTypeAfterWrite(actions) {
+  if (!Array.isArray(actions)) return -1;
+  let wrote = false;
+  for (const [i, a] of actions.entries()) {
+    const type = a?.type || a?.action;
+    if (wrote && type === 'type' && a.delivery_mode !== 'foreground'
+      && !Object.hasOwn(a, 'element')
+      && !(typeof a.ref === 'string' && a.ref.trim())
+      && !(Number.isInteger(a.window_id) && a.window_id > 0)) return i;
+    if (!READ_ONLY_ACTIONS.has(type)) wrote = true;
+  }
+  return -1;
 }
 
 function tokenOK(req, token) {
@@ -249,8 +292,14 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
     const t = now();
     const priorSession = hub.sessions.get(d.device_id);
     const activeId = priorSession && t - priorSession.lastUsed < cfg.sessionIdleMs ? priorSession.id : null;
+    const untargeted = untargetedTypeAfterWrite(actions);
+    if (untargeted >= 0) return localRejection(d.device_id, 422, 'batch_target_required',
+      `actions[${untargeted}] type follows a write in the same batch but has no target. The whole batch was rejected locally and no step ran. Give it a window_id or an element index from a fresh snapshot (or delivery_mode:"foreground"), or split the batch and observe the new target first.`);
     try { actions = elementIndex.resolve(actions, d.device_id, strictAxScope.state(conn, activeId), activeId); }
-    catch (error) { return { device_id: d.device_id, status_code: 400, body: { error: error.code || 'invalid_actions', message: error.message } }; }
+    catch (error) {
+      if (error.code === 'stale_element_index') return localRejection(d.device_id, 409, error.code, error.message, { retryable: true, requires_observation: true });
+      return { device_id: d.device_id, status_code: 400, body: { error: error.code || 'invalid_actions', message: error.message } };
+    }
     const userActionCount = Array.isArray(actions) ? actions.length : 0;
     let postStateAppended = false;
     // The Desktop already captures a target-bound post_ax_snapshot after
@@ -373,7 +422,11 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
       delete out.ax_snapshot; delete out.post_ax_snapshot;
     }
     out.gateway_timing_ms = gatewayTiming();
-    return { device_id: d.device_id, status_code: mapResultStatus(status), body: out };
+    const statusCode = mapResultStatus(status, out.error?.code);
+    const origin = failureOrigin(statusCode);
+    if (origin) out.failure_origin = origin;
+    if (origin === 'mac_precondition') out.retryable = true;
+    return { device_id: d.device_id, status_code: statusCode, body: out };
   }
 
   async function execute(body) {

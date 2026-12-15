@@ -15,7 +15,7 @@ import { maskedCaptureMetadata } from './masked-capture-metadata.js';
 import os from 'node:os';
 import path from 'node:path';
 import { WINDOW_ACTIONS, normalizeWindowAction, requiredWindowCapabilities, rejectUnboundScrollPosition } from './window-actions.js';
-import { interactionPolicy, safeNativeOutcomes, safePhaseTiming } from './diagnostics.js';
+import { interactionPolicy, safeNativeOutcomes, safePhaseTiming, keyboardTimingSteps } from './diagnostics.js';
 
 export const MAX_BATCH = 10;
 export const MAX_WAIT_MS = 5000;
@@ -350,6 +350,8 @@ const GUIDANCE = {
   needs_app_grant: 'The target app is not authorized yet; the owner was asked on the Mac. Tell the owner, wait for them to allow it, then retry once.',
   blocked_by_policy: 'This action is blocked by local policy. Check the target, secure fields and any protected foreground app. Do not retry, change focus or bypass protection. Wait for the owner and observe again before planning new input.',
   paused: 'The owner paused or stopped Computer Use. Do not auto-Resume; wait for explicit user recovery.',
+  stale_element_index: 'Rejected locally by the gateway before dispatch (not a Mac failure). Observe again and use the new element numbers; do not replay automatically.',
+  batch_target_required: 'Rejected locally before dispatch; no step ran. Give the later type a window_id or element index, or split the batch and observe the new target first.',
   error: 'The Mac failed to run the action. Take a fresh screenshot and re-plan; do not repeat blindly.',
   invalid_actions: 'The batch was rejected as invalid; fix the actions per the message.',
 };
@@ -395,7 +397,9 @@ export function interpretExecute(data, { save = saveScreenshot, captureBackend, 
   const out = { ok: statusCode === 200 && status === 'ok', status_code: statusCode, status };
   if (body.executed !== undefined) out.executed = body.executed;
   if (body.phase_timing_ms !== undefined) out.phase_timing_ms = safePhaseTiming(body.phase_timing_ms);
-  for (const key of ['call_id', 'session_id', 'history', 'gateway_timing_ms', 'effect_reconciliation', 'diagnostics', 'recovery', 'incident', 'policy_contract', 'task_continuation', 'foreground_context', 'capabilities', 'gateway_capabilities', 'client_state', 'execution', 'dispatch_state', 'delivery_summary', 'requires_observation', 'automatic_replay_allowed', 'retry_input', 'ax_text', 'ax_changes', 'element_snapshot_id', 'post_state_error', 'screenshot_options_applied']) {
+  const keyboardTiming = keyboardTimingSteps(body.action_results);
+  if (keyboardTiming.length) out.keyboard_timing_ms = keyboardTiming;
+  for (const key of ['call_id', 'session_id', 'history', 'gateway_timing_ms', 'effect_reconciliation', 'diagnostics', 'recovery', 'incident', 'policy_contract', 'task_continuation', 'foreground_context', 'capabilities', 'gateway_capabilities', 'client_state', 'execution', 'dispatch_state', 'delivery_summary', 'requires_observation', 'automatic_replay_allowed', 'retry_input', 'ax_text', 'ax_changes', 'element_snapshot_id', 'post_state_error', 'screenshot_options_applied', 'failure_origin', 'rejected_locally', 'retryable']) {
     if (body[key] !== undefined) out[key] = body[key];
   }
   if (body.native_outcomes !== undefined) out.native_outcomes = safeNativeOutcomes(body.native_outcomes, { includeBundle: true });
