@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Read the renamed AX node field `window_node_index` (Desktop #35), falling back to `window_index` from older Desktop builds; the new name wins when both are present.
 - Add compact AX observation (`--observe ax`, `compact`, `post_state:"ax"`): numbered AX text plus a change summary instead of full snapshot JSON / screenshot.
 - Add element-indexed actions (`element: i`) resolved by the gateway onto refs of the latest snapshot in the same connection+session; stale indexes are refused before dispatch.
 - Render compact AX text from Desktop `parent_index` / `window_index` (grouped by window, original numbers kept) and show the reported truncation reason; old depth indentation remains the fallback.
