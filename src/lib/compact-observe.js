@@ -50,11 +50,16 @@ function interesting(n) {
   return !NOISE_ROLES.has(n?.role) || !!nodeName(n) || !!clip(n?.value) || n?.focused === true;
 }
 
-// Desktop annotates nodes with parent_index / window_index (positions in the
+// Desktop annotates nodes with parent_index / window_node_index (older
+// builds: window_index; the new name wins when both are present), positions in the
 // same nodes array). When present, rebuild the real tree so a button never
 // appears under an unrelated menu just because BFS order put it there.
+function windowNodeIndex(n) {
+  return Number.isInteger(n?.window_node_index) ? n.window_node_index : Number.isInteger(n?.window_index) ? n.window_index : null;
+}
+
 function hasTreeIndexes(nodes) {
-  return nodes.some(n => Number.isInteger(n?.parent_index) || Number.isInteger(n?.window_index));
+  return nodes.some(n => Number.isInteger(n?.parent_index) || windowNodeIndex(n) !== null);
 }
 
 function treeOrder(nodes) {
@@ -67,7 +72,7 @@ function treeOrder(nodes) {
   });
   // Group by window: nodes outside any window (menu bar) first, then each
   // window's subtree; original order within a group.
-  const windowOf = i => (Number.isInteger(nodes[i]?.window_index) ? nodes[i].window_index : -1);
+  const windowOf = i => windowNodeIndex(nodes[i]) ?? -1;
   const byWindow = list => [...list].sort((a, b) => windowOf(a) - windowOf(b) || a - b);
   const order = [];
   const visit = (i, depth) => {
