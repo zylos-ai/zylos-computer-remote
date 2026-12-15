@@ -137,13 +137,112 @@ export function validateActions(actions, maxBatch, targetApp = null) {
   return '';
 }
 
+// Mac refused a step because its target/reference/observation was no longer
+// valid (or the request was malformed). These are recoverable by observing
+// again or fixing the request; they are not native execution failures.
+export const MAC_PRECONDITION_CODES = new Set(['stale_ref', 'stale_target', 'stale_handle', 'stale_observation',
+  'ambiguous_target', 'capture_geometry_mismatch', 'element_not_found', 'window_not_found', 'busy', 'foreground_resource_busy',
+  // Desktop: input was explicitly not sent because the target could not be proven.
+  'foreground_target_changed', 'target_identity_required']);
+// Owner pause / emergency stop (Desktop status 'paused', codes paused|emergency_stop|cancelled):
+// a user control decision, not a Mac execution failure.
+export const USER_CONTROL_CODES = new Set(['paused', 'emergency_stop']);
+// A bare cancel can also come from session end, permission loss or disconnect:
+// not proof of an owner action. 499 (client closed request) = cancelled, not a
+// Mac failure; effect may be partial, so observe/verify and never replay.
+export const CANCEL_CODES = new Set(['cancelled', 'cancelled_after_delivery']);
+export const MAC_REQUEST_CODES = new Set(['bad_request', 'invalid_actions']);
+
 /** action.result.status -> HTTP-ish status_code (cws-connect mapDeviceResultStatus). */
-export function mapResultStatus(status) {
+export function mapResultStatus(status, code) {
   switch (status) {
     case 'ok': return 200;
     case 'denied_by_user': case 'needs_app_grant': case 'blocked_by_policy': return 403;
+    case 'paused':
+      return CANCEL_CODES.has(code) ? 499 : 423;
+    case 'error':
+      if (USER_CONTROL_CODES.has(code)) return 423;
+      if (CANCEL_CODES.has(code)) return 499;
+      if (MAC_PRECONDITION_CODES.has(code)) return 409;
+      if (MAC_REQUEST_CODES.has(code)) return 422;
+      return 500;
     default: return 500;
   }
+}
+
+/** 409/422 = re-observe or fix the request; 423 = owner paused/stopped; 500 = the Mac really failed a step. */
+export function failureOrigin(statusCode) {
+  return { 409: 'mac_precondition', 422: 'mac_precondition', 423: 'user_control', 499: 'cancelled', 500: 'mac_execution' }[statusCode];
+}
+
+// Desktop receipt shapes (action-receipt.js executionReceipt): any evidence of
+// in-progress, unconfirmed or unknown native state makes a result non-retryable.
+// Looked up on the object itself, its execution, transaction and error details.
+function scopeUnresolved(e) {
+  if (!e || typeof e !== 'object') return false;
+  const c = e.cleanup;
+  // Cleanup must be confirmed (completed:true) or explicitly not required;
+  // attempted:false + completed:null is unconfirmed.
+  if (c && typeof c === 'object' && c.completed !== true && c.requirement !== 'not_required') return true;
+  const g = e.guard_cleanup;
+  if (g && (g.completed === false || g.target_cleanup_completed === false || g.owner_tail_pending === true)) return true;
+  const t = e.background_tail;
+  if (t && typeof t === 'object' && (t.pending !== false || (t.restoration_verified !== true && t.state !== 'not_required'))) return true;
+  const r = e.restoration;
+  if (r && typeof r === 'object' && (r.pending === true || r.restoration_verified === false || (r.attempted === true && r.succeeded !== true))) return true;
+  if (e.cleanup_recheck) return true;
+  const f = e.cua_focus_protection;
+  // Aligned with the native layer: any worker_error blocks; a selected guard
+  // needs worker_error null, restoration confirmed and both pending flags false.
+  if (f && typeof f === 'object' && f.worker_error !== undefined && f.worker_error !== null) return true;
+  if (f?.selected === true && (f.finish_wait_timed_out !== false || f.worker_done !== true || f.worker_error !== null
+    || f.owner_restoration_verified !== true || f.tail_pending !== false || f.theft_cleanup_pending !== false)) return true;
+  const k = e.native_key_pairs;
+  if (k && (k.release_unresolved === true || k.evidence_valid === false || k.down_post_entered !== k.down_post_returned)) return true;
+  if ((Number.isSafeInteger(e.events_posted) && e.events_posted > 0) || (Number.isSafeInteger(e.events_posted_minimum) && e.events_posted_minimum > 0)) return true;
+  if (e.continuation && (e.continuation.disposition === 'stop_and_report' || e.continuation.task_continuation_allowed === false)) return true;
+  return e.restoration_pending === true;
+}
+function cleanupUnresolved(r) {
+  if (!r || typeof r !== 'object') return false;
+  return [r, r.execution, r.transaction, r.result?.transaction, r.error?.details, r.details].some(scopeUnresolved);
+}
+
+// Retryable only when nothing could have been delivered, cleanup/restoration
+// is resolved and Desktop did not forbid retrying. Never trusts an upstream flag.
+export function preconditionRetryable(out) {
+  if (out?.executed !== 0 || out.retry_input === false || out.error?.code === 'delivery_uncertain') return false;
+  const notSent = v => v === undefined || v === null || v === 'not_sent';
+  if (!notSent(out.execution?.delivery_state) || cleanupUnresolved(out)) return false;
+  return !(Array.isArray(out.action_results) && out.action_results.some(r => r?.retry_input === false
+    || !notSent(r?.execution?.delivery_state ?? r?.delivery_state) || cleanupUnresolved(r)));
+}
+
+// Rejected by this gateway before anything was dispatched to the Mac.
+function localRejection(deviceId, statusCode, code, message, extra = {}) {
+  return { device_id: deviceId, status_code: statusCode, body: { error: code, message, executed: 0,
+    failure_origin: 'gateway_precheck', rejected_locally: true, dispatch_state: 'not_sent',
+    automatic_replay_allowed: false, ...extra } };
+}
+
+// Aligned with Desktop: after an earlier write in the same batch, focus may have
+// moved (e.g. a new document opened). An auto-mode `type` must then name its
+// target: a window_id, a ref, or an element index (resolved to a ref).
+// Explicit foreground typing stays allowed.
+const READ_ONLY_ACTIONS = new Set(['get_foreground_owner', 'get_app', 'get_window', 'observe_window', 'screenshot',
+  'list_apps', 'list_windows', 'wait', 'ax_inspect', 'ax_snapshot', 'ax_wait', 'ax_verify']);
+export function untargetedTypeAfterWrite(actions) {
+  if (!Array.isArray(actions)) return -1;
+  let wrote = false;
+  for (const [i, a] of actions.entries()) {
+    const type = a?.type || a?.action;
+    if (wrote && type === 'type' && a.delivery_mode !== 'foreground'
+      && !Object.hasOwn(a, 'element')
+      && !(typeof a.ref === 'string' && a.ref.trim())
+      && !(Number.isInteger(a.window_id) && a.window_id > 0)) return i;
+    if (!READ_ONLY_ACTIONS.has(type)) wrote = true;
+  }
+  return -1;
 }
 
 function tokenOK(req, token) {
@@ -249,8 +348,14 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
     const t = now();
     const priorSession = hub.sessions.get(d.device_id);
     const activeId = priorSession && t - priorSession.lastUsed < cfg.sessionIdleMs ? priorSession.id : null;
+    const untargeted = untargetedTypeAfterWrite(actions);
+    if (untargeted >= 0) return localRejection(d.device_id, 422, 'batch_target_required',
+      `actions[${untargeted}] type follows a write in the same batch but has no target. The whole batch was rejected locally and no step ran. Give it a window_id or an element index from a fresh snapshot (or delivery_mode:"foreground"), or split the batch and observe the new target first.`);
     try { actions = elementIndex.resolve(actions, d.device_id, strictAxScope.state(conn, activeId), activeId); }
-    catch (error) { return { device_id: d.device_id, status_code: 400, body: { error: error.code || 'invalid_actions', message: error.message } }; }
+    catch (error) {
+      if (error.code === 'stale_element_index') return localRejection(d.device_id, 409, error.code, error.message, { retryable: true, requires_observation: true });
+      return { device_id: d.device_id, status_code: 400, body: { error: error.code || 'invalid_actions', message: error.message } };
+    }
     const userActionCount = Array.isArray(actions) ? actions.length : 0;
     let postStateAppended = false;
     // The Desktop already captures a target-bound post_ax_snapshot after
@@ -328,12 +433,13 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
         dispatch_state: ['not_sent', 'attempted', 'sent'].includes(r.dispatch_state) ? r.dispatch_state : null });
       return { device_id: d.device_id, status_code: code, body: { call_id: callId, session_id: s.id, error: r.error, ...(r.message ? { message: r.message } : {}), gateway_timing_ms: gatewayTiming(), ...transportFailureEvidence(r) } };
     }
+    let responseInvalid = false;
     try {
       const strictResponse = r.result?.window_handle?.ax_read_only === true || r.result?.observation?.ax_read_only === true;
       if ((actions.some(a => a.ax_read_only === true) || strictResponse)
         && (hub.live(d.device_id) !== conn || hub.sessions.get(d.device_id)?.id !== s.id)) throw new Error('Strict observation scope changed');
       r.result = strictAxScope.accept(conn, s.id, actions, r.result, strictState);
-    } catch { r.result = strictAxObservationFailure(r.result); }
+    } catch { r.result = strictAxObservationFailure(r.result); responseInvalid = true; }
     try {
       r.result = sanitizeKeyboardDiagnosticResult(r.result, actions.filter(a => a.type === 'observe_window').at(-1)?.keyboard_diagnostics === true);
     } catch {
@@ -341,9 +447,10 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
       // acquire provenance. Preserve existing receipt facts; never label a
       // preceding mutation as not sent or clear its resource restrictions.
       r.result = keyboardDiagnosticFailure(r.result);
+      responseInvalid = true;
     }
     try {r.result=sanitizeForegroundOwnerResult(r.result,actions.length===1&&actions[0].type==='get_foreground_owner');}
-    catch {r.result=foregroundOwnerFailure(r.result);}
+    catch {r.result=foregroundOwnerFailure(r.result);responseInvalid=true;}
     const status = typeof r.result.status === 'string' ? r.result.status : 'error';
     diagnostic(log, 'execute_result', { ...context, ...timing, ...resultDiagnostic(r.result) });
     const out = { ...r.result, call_id: callId, session_id: s.id };
@@ -373,7 +480,17 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
       delete out.ax_snapshot; delete out.post_ax_snapshot;
     }
     out.gateway_timing_ms = gatewayTiming();
-    return { device_id: d.device_id, status_code: mapResultStatus(status), body: out };
+    // The gateway rejected malformed data the Mac returned: an upstream
+    // response failure, not a request error and not retryable.
+    delete out.retryable; // computed here only
+    let statusCode = responseInvalid ? 502 : mapResultStatus(status, out.error?.code);
+    // Explicit pause/stop evidence on a cancel keeps it user control.
+    if (statusCode === 499 && (out.client_state?.paused === true || out.client_state?.stopped === true)) statusCode = 423;
+    const origin = responseInvalid ? 'mac_response_invalid' : failureOrigin(statusCode);
+    if (origin) out.failure_origin = origin;
+    if (origin === 'mac_precondition' && preconditionRetryable(out)) out.retryable = true;
+    if (origin === 'cancelled') { out.requires_observation = true; out.automatic_replay_allowed = false; }
+    return { device_id: d.device_id, status_code: statusCode, body: out };
   }
 
   async function execute(body) {

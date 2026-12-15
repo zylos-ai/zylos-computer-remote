@@ -121,7 +121,7 @@ describe('computer-remote e2e (JS simulated device)', () => {
   test('act: Claude computer-tool names are normalized onto the wire protocol', async () => {
     const actions = [
       { action: 'left_click', coordinate: [120.4, 45.6] },
-      { type: 'type', text: 'hunter2-secret-text' },
+      { type: 'type', text: 'hunter2-secret-text', delivery_mode: 'foreground' },
       { action: 'key', text: 'command+Return' },
       { action: 'scroll', coordinate: [10, 10], scroll_direction: 'up', scroll_amount: 2 },
       { action: 'wait', duration: 0.5 },
@@ -138,7 +138,7 @@ describe('computer-remote e2e (JS simulated device)', () => {
     const req = dev.requests.at(-1);
     assert.deepEqual(req.actions, [
       { type: 'click', x: 120, y: 46, button: 'left' },
-      { type: 'type', text: 'hunter2-secret-text' },
+      { type: 'type', text: 'hunter2-secret-text', delivery_mode: 'foreground' },
       { type: 'keypress', keys: ['cmd', 'enter'] },
       { type: 'scroll', x: 10, y: 10, scroll_x: 0, scroll_y: -2 },
       { type: 'wait', ms: 500 },
@@ -176,7 +176,7 @@ describe('computer-remote e2e (JS simulated device)', () => {
       ['needs_app_grant', 403, /authorized yet/],
       ['denied_by_user', 403, /rejected/],
       ['blocked_by_policy', 403, /blocked by local policy/],
-      ['paused', 500, /paused/],
+      ['paused', 423, /paused/],
       ['error', 500, /fresh screenshot/],
     ];
     for (const [status, code, guidance] of cases) {

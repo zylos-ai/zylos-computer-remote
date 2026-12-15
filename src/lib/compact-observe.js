@@ -20,6 +20,10 @@ const MAX_CHANGE_LINES = 24;
 
 function bad(message, code = 'invalid_actions') { return Object.assign(new Error(message), { status: 400, code }); }
 
+// Rejected by this gateway before dispatch: nothing reached the Mac.
+export const STALE_INDEX_HINT = 'Rejected locally by the gateway (stale element index); nothing was sent to the Mac. Observe again (ax_snapshot or --observe ax) and use the new numbers. Do not replay automatically.';
+function stale(message) { return Object.assign(new Error(`${message}. ${STALE_INDEX_HINT}`), { status: 409, code: 'stale_element_index' }); }
+
 function clip(v) {
   if (v === undefined || v === null || v === '') return '';
   if (typeof v === 'object') v = v.value ?? '';
@@ -46,17 +50,61 @@ function interesting(n) {
   return !NOISE_ROLES.has(n?.role) || !!nodeName(n) || !!clip(n?.value) || n?.focused === true;
 }
 
+// Desktop annotates nodes with parent_index / window_index (positions in the
+// same nodes array). When present, rebuild the real tree so a button never
+// appears under an unrelated menu just because BFS order put it there.
+function hasTreeIndexes(nodes) {
+  return nodes.some(n => Number.isInteger(n?.parent_index) || Number.isInteger(n?.window_index));
+}
+
+function treeOrder(nodes) {
+  const children = nodes.map(() => []);
+  const roots = [];
+  nodes.forEach((n, i) => {
+    const p = n?.parent_index;
+    // Parents always precede children in the transport order; anything else is untrusted.
+    if (Number.isInteger(p) && p >= 0 && p < i) children[p].push(i); else roots.push(i);
+  });
+  // Group by window: nodes outside any window (menu bar) first, then each
+  // window's subtree; original order within a group.
+  const windowOf = i => (Number.isInteger(nodes[i]?.window_index) ? nodes[i].window_index : -1);
+  const byWindow = list => [...list].sort((a, b) => windowOf(a) - windowOf(b) || a - b);
+  const order = [];
+  const visit = (i, depth) => {
+    const shown = interesting(nodes[i]);
+    if (shown) order.push([i, Math.min(16, depth)]);
+    for (const c of byWindow(children[i])) visit(c, shown ? depth + 1 : depth);
+  };
+  byWindow(roots).forEach(i => visit(i, 0));
+  return order;
+}
+
+function truncationNote(snapshot) {
+  if (snapshot?.complete !== false) return '';
+  const parts = [];
+  if (typeof snapshot.incomplete_reason === 'string' && snapshot.incomplete_reason) parts.push(`reason=${snapshot.incomplete_reason}`);
+  if (Number.isInteger(snapshot.nodes_pending)) parts.push(`nodes_pending=${snapshot.nodes_pending}`);
+  const limits = snapshot.limits || {};
+  if (Number.isInteger(limits.max_nodes)) parts.push(`max_nodes=${limits.max_nodes}`);
+  if (Number.isInteger(limits.max_depth)) parts.push(`max_depth=${limits.max_depth}`);
+  return parts.length ? ` (truncated: ${parts.join(' ')})` : ' (truncated)';
+}
+
 /** Numbered, indented text for an AX snapshot. Noise containers without text are elided (their index is still valid). */
 export function renderAxCompact(snapshot) {
   const nodes = Array.isArray(snapshot?.nodes) ? snapshot.nodes : [];
   const lines = [];
-  nodes.forEach((n, i) => {
-    if (!interesting(n)) return;
-    const depth = Number.isInteger(n?.depth) ? Math.max(0, Math.min(16, n.depth)) : 0;
-    lines.push(`${'  '.repeat(depth)}${nodeLine(n, i)}`);
-  });
+  if (hasTreeIndexes(nodes)) {
+    for (const [i, depth] of treeOrder(nodes)) lines.push(`${'  '.repeat(depth)}${nodeLine(nodes[i], i)}`);
+  } else {
+    nodes.forEach((n, i) => {
+      if (!interesting(n)) return;
+      const depth = Number.isInteger(n?.depth) ? Math.max(0, Math.min(16, n.depth)) : 0;
+      lines.push(`${'  '.repeat(depth)}${nodeLine(n, i)}`);
+    });
+  }
   const t = snapshot?.target || {};
-  const head = `# ax snapshot${snapshot?.snapshot_id !== undefined ? ` ${snapshot.snapshot_id}` : ''}${t.bundle_id ? ` app=${t.bundle_id}` : ''} nodes=${nodes.length}${snapshot?.complete === false ? ' (truncated)' : ''}`;
+  const head = `# ax snapshot${snapshot?.snapshot_id !== undefined ? ` ${snapshot.snapshot_id}` : ''}${t.bundle_id ? ` app=${t.bundle_id}` : ''} nodes=${nodes.length}${truncationNote(snapshot)}`;
   return [head, ...lines].join('\n');
 }
 
@@ -112,10 +160,10 @@ export class ElementIndex {
     return actions.map((a, i) => {
       if (!a || typeof a !== 'object' || !Object.hasOwn(a, 'element')) return a;
       if (!Number.isInteger(a.element) || a.element < 0) throw bad(`actions[${i}].element must be a non-negative integer index from the latest ax snapshot`);
-      if (!e) throw bad(`actions[${i}].element: no AX snapshot in this session yet; observe with ax_snapshot or --observe ax first`, 'stale_element_index');
-      if (a.snapshot_id !== undefined && a.snapshot_id !== e.snapshotId) throw bad(`actions[${i}].element refers to snapshot ${a.snapshot_id}, latest is ${e.snapshotId}; re-read the elements`, 'stale_element_index');
+      if (!e) throw stale(`actions[${i}].element: no AX snapshot in this session yet`);
+      if (a.snapshot_id !== undefined && a.snapshot_id !== e.snapshotId) throw stale(`actions[${i}].element refers to snapshot ${a.snapshot_id}, latest is ${e.snapshotId}`);
       const ref = e.refs[a.element];
-      if (typeof ref !== 'string' || !ref) throw bad(`actions[${i}].element ${a.element} is not in the latest snapshot (0..${e.refs.length - 1})`, 'stale_element_index');
+      if (typeof ref !== 'string' || !ref) throw stale(`actions[${i}].element ${a.element} is not in the latest snapshot (0..${e.refs.length - 1})`);
       validateElementFields(a, i);
       const { element, snapshot_id, ...rest } = a;
       const expectation = rest.expect === undefined ? {} : { expect: rest.expect };
