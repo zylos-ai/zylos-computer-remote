@@ -92,8 +92,9 @@ node $C screenshot --shot-edge 960 --jpeg=60                       # smaller ima
   (or explicit `delivery_mode:"foreground"`); otherwise the whole batch is refused before
   dispatch (`batch_target_required`, 422, zero steps). Split the batch and observe first.
 - Status codes: 409/422 with `failure_origin: mac_precondition` = stale or invalid target on
-  the Mac (`retryable: true` after a fresh observation); 500 `mac_execution` = the Mac really
-  failed a step. Native keyboard steps report `keyboard_timing_ms` per step.
+  the Mac (`retryable: true` only when nothing was sent and Desktop did not forbid retry);
+  423 `user_control` = owner paused/stopped; 502 `mac_response_invalid` = the Mac returned
+  malformed data; 500 `mac_execution` = the Mac really failed a step. Native keyboard steps report `keyboard_timing_ms` per step.
 - Substitute the observed index and snapshot ID in the example. Keep dependent steps
   separate when the first changes the target. If `requires_observation` is true, do
   not replay input. Inspect the result and confirm cleanup before a fresh plan.

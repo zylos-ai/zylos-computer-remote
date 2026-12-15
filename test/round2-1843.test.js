@@ -77,7 +77,7 @@ test('status codes: Mac precondition 409, malformed request 422, real execution 
   assert.equal(mapResultStatus('error', 'bad_request'), 422);
   assert.equal(mapResultStatus('error', 'action_failed'), 500);
   assert.equal(mapResultStatus('error'), 500);
-  assert.equal(mapResultStatus('paused', 'stale_ref'), 500);
+  assert.equal(mapResultStatus('paused', 'stale_ref'), 423);
 });
 
 test('stale index error says it is a local rejection and asks to observe again', () => {
@@ -205,4 +205,52 @@ test('failure report: reads rotated logs, dedupes by call, lists unmatched separ
     assert.deepEqual(r.unmatched, { no_result: 1, conflicting_versions: 1, unknown_version: 0,
       reasons: { 'error/action_failed/click': 1, 'ok/unspecified/click': 1 } });
   } finally { fs.rmSync(dir, { recursive: true, force: true }); }
+});
+
+// --- momo review of #19 ---
+test('retryable is withheld after partial execution, uncertain delivery or retry_input:false', async () => {
+  const { svc, device } = await paired();
+  const act = () => cli(svc, ['act', '[{"type":"click","x":1,"y":1},{"type":"click","x":2,"y":2}]', '--no-screenshot']);
+  try {
+    device.respond = () => ({ status: 'error', executed: 1, retry_input: false, error: { code: 'stale_target', message: 'gone' },
+      action_results: [{ type: 'click', execution: { delivery_state: 'sent' } }, { type: 'click', retry_input: false }] });
+    const partial = await act();
+    assert.equal(partial.json.status_code, 409);
+    assert.equal(partial.json.failure_origin, 'mac_precondition');
+    assert.equal(partial.json.retryable, undefined);
+    device.respond = () => ({ status: 'error', executed: 0, retry_input: false, error: { code: 'stale_target' } });
+    assert.equal((await act()).json.retryable, undefined);
+    device.respond = () => ({ status: 'error', executed: 0, error: { code: 'stale_target' }, execution: { delivery_state: 'uncertain' } });
+    assert.equal((await act()).json.retryable, undefined);
+    device.respond = () => ({ status: 'error', executed: 0, error: { code: 'stale_target' }, action_results: [{ type: 'click', delivery_state: 'partial' }] });
+    assert.equal((await act()).json.retryable, undefined);
+    device.respond = () => ({ status: 'error', executed: 0, error: { code: 'stale_target' }, execution: { delivery_state: 'not_sent' } });
+    assert.equal((await act()).json.retryable, true);
+  } finally { device.close(); await svc.stop(); }
+});
+
+test('malformed Mac response is 502 mac_response_invalid, not a request error; pause/stop is 423 user_control', async () => {
+  const strictCaps = ['background_preferred_policy_v1', 'app_window_handles_v1', 'window_observation_v1', 'strict_ax_observation_v1'];
+  const { svc, device } = await paired(strictCaps);
+  try {
+    device.respond = () => ({ status: 'ok', executed: 1, window_handle: { handle: 'h' } }); // missing strict read-only flags
+    const bind = { type: 'get_window', bundle_id: 'org.openmax.fixture', pid: 123, window_id: 456, ax_read_only: true };
+    const bad = await cli(svc, ['act', JSON.stringify([bind]), '--no-screenshot']);
+    assert.equal(bad.json.status_code, 502, bad.stdout + bad.stderr);
+    assert.equal(bad.json.failure_origin, 'mac_response_invalid');
+    assert.equal(bad.json.retryable, undefined);
+    for (const [status, code] of [['paused', 'paused'], ['paused', 'emergency_stop'], ['error', 'emergency_stop']]) {
+      device.respond = () => ({ status, executed: 0, error: { code } });
+      const r = await cli(svc, ['act', '[{"type":"click","x":1,"y":1}]', '--no-screenshot']);
+      assert.equal(r.json.status_code, 423, code);
+      assert.equal(r.json.failure_origin, 'user_control');
+      assert.equal(r.json.retryable, undefined);
+    }
+  } finally { device.close(); await svc.stop(); }
+});
+
+test('Desktop not-sent codes map to 409; action_failed stays 500', () => {
+  assert.equal(mapResultStatus('error', 'foreground_target_changed'), 409);
+  assert.equal(mapResultStatus('error', 'target_identity_required'), 409);
+  assert.equal(mapResultStatus('error', 'action_failed'), 500);
 });

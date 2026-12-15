@@ -176,7 +176,7 @@ describe('computer-remote e2e (JS simulated device)', () => {
       ['needs_app_grant', 403, /authorized yet/],
       ['denied_by_user', 403, /rejected/],
       ['blocked_by_policy', 403, /blocked by local policy/],
-      ['paused', 500, /paused/],
+      ['paused', 423, /paused/],
       ['error', 500, /fresh screenshot/],
     ];
     for (const [status, code, guidance] of cases) {

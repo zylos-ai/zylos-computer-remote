@@ -141,7 +141,12 @@ export function validateActions(actions, maxBatch, targetApp = null) {
 // valid (or the request was malformed). These are recoverable by observing
 // again or fixing the request; they are not native execution failures.
 export const MAC_PRECONDITION_CODES = new Set(['stale_ref', 'stale_target', 'stale_handle', 'stale_observation',
-  'ambiguous_target', 'capture_geometry_mismatch', 'element_not_found', 'window_not_found', 'busy', 'foreground_resource_busy']);
+  'ambiguous_target', 'capture_geometry_mismatch', 'element_not_found', 'window_not_found', 'busy', 'foreground_resource_busy',
+  // Desktop: input was explicitly not sent because the target could not be proven.
+  'foreground_target_changed', 'target_identity_required']);
+// Owner pause / emergency stop (Desktop status 'paused', codes paused|emergency_stop|cancelled):
+// a user control decision, not a Mac execution failure.
+export const USER_CONTROL_CODES = new Set(['paused', 'emergency_stop']);
 export const MAC_REQUEST_CODES = new Set(['bad_request', 'invalid_actions']);
 
 /** action.result.status -> HTTP-ish status_code (cws-connect mapDeviceResultStatus). */
@@ -149,7 +154,9 @@ export function mapResultStatus(status, code) {
   switch (status) {
     case 'ok': return 200;
     case 'denied_by_user': case 'needs_app_grant': case 'blocked_by_policy': return 403;
+    case 'paused': return 423;
     case 'error':
+      if (USER_CONTROL_CODES.has(code)) return 423;
       if (MAC_PRECONDITION_CODES.has(code)) return 409;
       if (MAC_REQUEST_CODES.has(code)) return 422;
       return 500;
@@ -157,9 +164,19 @@ export function mapResultStatus(status, code) {
   }
 }
 
-/** 409/422 = re-observe or fix the request; 500 = the Mac really failed to run a step. */
+/** 409/422 = re-observe or fix the request; 423 = owner paused/stopped; 500 = the Mac really failed a step. */
 export function failureOrigin(statusCode) {
-  return statusCode === 409 || statusCode === 422 ? 'mac_precondition' : statusCode === 500 ? 'mac_execution' : undefined;
+  return { 409: 'mac_precondition', 422: 'mac_precondition', 423: 'user_control', 500: 'mac_execution' }[statusCode];
+}
+
+// Retryable only when nothing could have been delivered and Desktop did not
+// forbid retrying: zero executed steps, no uncertain/partial delivery, no retry_input:false.
+export function preconditionRetryable(out) {
+  if (out?.executed !== 0 || out.retry_input === false || out.error?.code === 'delivery_uncertain') return false;
+  const notSent = v => v === undefined || v === null || v === 'not_sent';
+  if (!notSent(out.execution?.delivery_state)) return false;
+  return !(Array.isArray(out.action_results) && out.action_results.some(r => r?.retry_input === false
+    || !notSent(r?.execution?.delivery_state ?? r?.delivery_state)));
 }
 
 // Rejected by this gateway before anything was dispatched to the Mac.
@@ -377,12 +394,13 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
         dispatch_state: ['not_sent', 'attempted', 'sent'].includes(r.dispatch_state) ? r.dispatch_state : null });
       return { device_id: d.device_id, status_code: code, body: { call_id: callId, session_id: s.id, error: r.error, ...(r.message ? { message: r.message } : {}), gateway_timing_ms: gatewayTiming(), ...transportFailureEvidence(r) } };
     }
+    let responseInvalid = false;
     try {
       const strictResponse = r.result?.window_handle?.ax_read_only === true || r.result?.observation?.ax_read_only === true;
       if ((actions.some(a => a.ax_read_only === true) || strictResponse)
         && (hub.live(d.device_id) !== conn || hub.sessions.get(d.device_id)?.id !== s.id)) throw new Error('Strict observation scope changed');
       r.result = strictAxScope.accept(conn, s.id, actions, r.result, strictState);
-    } catch { r.result = strictAxObservationFailure(r.result); }
+    } catch { r.result = strictAxObservationFailure(r.result); responseInvalid = true; }
     try {
       r.result = sanitizeKeyboardDiagnosticResult(r.result, actions.filter(a => a.type === 'observe_window').at(-1)?.keyboard_diagnostics === true);
     } catch {
@@ -390,9 +408,10 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
       // acquire provenance. Preserve existing receipt facts; never label a
       // preceding mutation as not sent or clear its resource restrictions.
       r.result = keyboardDiagnosticFailure(r.result);
+      responseInvalid = true;
     }
     try {r.result=sanitizeForegroundOwnerResult(r.result,actions.length===1&&actions[0].type==='get_foreground_owner');}
-    catch {r.result=foregroundOwnerFailure(r.result);}
+    catch {r.result=foregroundOwnerFailure(r.result);responseInvalid=true;}
     const status = typeof r.result.status === 'string' ? r.result.status : 'error';
     diagnostic(log, 'execute_result', { ...context, ...timing, ...resultDiagnostic(r.result) });
     const out = { ...r.result, call_id: callId, session_id: s.id };
@@ -422,10 +441,12 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
       delete out.ax_snapshot; delete out.post_ax_snapshot;
     }
     out.gateway_timing_ms = gatewayTiming();
-    const statusCode = mapResultStatus(status, out.error?.code);
-    const origin = failureOrigin(statusCode);
+    // The gateway rejected malformed data the Mac returned: an upstream
+    // response failure, not a request error and not retryable.
+    const statusCode = responseInvalid ? 502 : mapResultStatus(status, out.error?.code);
+    const origin = responseInvalid ? 'mac_response_invalid' : failureOrigin(statusCode);
     if (origin) out.failure_origin = origin;
-    if (origin === 'mac_precondition') out.retryable = true;
+    if (origin === 'mac_precondition' && preconditionRetryable(out)) out.retryable = true;
     return { device_id: d.device_id, status_code: statusCode, body: out };
   }
 

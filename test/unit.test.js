@@ -180,7 +180,7 @@ test('server-side validation + status mapping', () => {
   assert.match(validateActions([{ type: 'wait', ms: 0, until: { match: { value: 'secret' } } }], 10), /until\.match has unsupported field value/);
   assert.match(validateActions([{ type: 'wait' }], 10), /ms must be/);
   assert.match(validateActions(new Array(11).fill({ type: 'screenshot' }), 10), /at most 10/);
-  assert.deepEqual(['ok', 'needs_app_grant', 'blocked_by_policy', 'paused', 'weird'].map(mapResultStatus), [200, 403, 403, 500, 500]);
+  assert.deepEqual(['ok', 'needs_app_grant', 'blocked_by_policy', 'paused', 'weird'].map(mapResultStatus), [200, 403, 403, 423, 500]);
   assert.equal(hasProxyHeaders({ 'x-forwarded-proto': 'https' }), true);
   assert.equal(hasProxyHeaders({ host: 'x', 'content-type': 'a' }), false);
 });
