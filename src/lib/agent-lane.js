@@ -147,6 +147,10 @@ export const MAC_PRECONDITION_CODES = new Set(['stale_ref', 'stale_target', 'sta
 // Owner pause / emergency stop (Desktop status 'paused', codes paused|emergency_stop|cancelled):
 // a user control decision, not a Mac execution failure.
 export const USER_CONTROL_CODES = new Set(['paused', 'emergency_stop']);
+// A bare cancel can also come from session end, permission loss or disconnect:
+// not proof of an owner action. 499 (client closed request) = cancelled, not a
+// Mac failure; effect may be partial, so observe/verify and never replay.
+export const CANCEL_CODES = new Set(['cancelled', 'cancelled_after_delivery']);
 export const MAC_REQUEST_CODES = new Set(['bad_request', 'invalid_actions']);
 
 /** action.result.status -> HTTP-ish status_code (cws-connect mapDeviceResultStatus). */
@@ -154,9 +158,11 @@ export function mapResultStatus(status, code) {
   switch (status) {
     case 'ok': return 200;
     case 'denied_by_user': case 'needs_app_grant': case 'blocked_by_policy': return 403;
-    case 'paused': return 423;
+    case 'paused':
+      return CANCEL_CODES.has(code) ? 499 : 423;
     case 'error':
       if (USER_CONTROL_CODES.has(code)) return 423;
+      if (CANCEL_CODES.has(code)) return 499;
       if (MAC_PRECONDITION_CODES.has(code)) return 409;
       if (MAC_REQUEST_CODES.has(code)) return 422;
       return 500;
@@ -166,17 +172,29 @@ export function mapResultStatus(status, code) {
 
 /** 409/422 = re-observe or fix the request; 423 = owner paused/stopped; 500 = the Mac really failed a step. */
 export function failureOrigin(statusCode) {
-  return { 409: 'mac_precondition', 422: 'mac_precondition', 423: 'user_control', 500: 'mac_execution' }[statusCode];
+  return { 409: 'mac_precondition', 422: 'mac_precondition', 423: 'user_control', 499: 'cancelled', 500: 'mac_execution' }[statusCode];
 }
 
-// Retryable only when nothing could have been delivered and Desktop did not
-// forbid retrying: zero executed steps, no uncertain/partial delivery, no retry_input:false.
+// Desktop receipt shapes (action-receipt.js): cleanup {attempted, completed},
+// transaction.guard_cleanup / restoration, error.details.cleanup_recheck.
+function cleanupUnresolved(r) {
+  if (!r || typeof r !== 'object') return false;
+  const tx = r.transaction || {};
+  const bad = c => c && typeof c === 'object' && (c.completed === false || (c.attempted === true && c.completed !== true));
+  return bad(r.cleanup) || bad(r.execution?.cleanup) || bad(tx.guard_cleanup)
+    || tx.guard_cleanup?.target_cleanup_completed === false || tx.guard_cleanup?.owner_tail_pending === true
+    || tx.restoration?.pending === true || tx.restoration?.restoration_verified === false
+    || r.restoration_pending === true || r.error?.details?.cleanup_recheck?.state === 'awaiting_observation';
+}
+
+// Retryable only when nothing could have been delivered, cleanup/restoration
+// is resolved and Desktop did not forbid retrying. Never trusts an upstream flag.
 export function preconditionRetryable(out) {
   if (out?.executed !== 0 || out.retry_input === false || out.error?.code === 'delivery_uncertain') return false;
   const notSent = v => v === undefined || v === null || v === 'not_sent';
-  if (!notSent(out.execution?.delivery_state)) return false;
+  if (!notSent(out.execution?.delivery_state) || cleanupUnresolved(out)) return false;
   return !(Array.isArray(out.action_results) && out.action_results.some(r => r?.retry_input === false
-    || !notSent(r?.execution?.delivery_state ?? r?.delivery_state)));
+    || !notSent(r?.execution?.delivery_state ?? r?.delivery_state) || cleanupUnresolved(r)));
 }
 
 // Rejected by this gateway before anything was dispatched to the Mac.
@@ -443,10 +461,14 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
     out.gateway_timing_ms = gatewayTiming();
     // The gateway rejected malformed data the Mac returned: an upstream
     // response failure, not a request error and not retryable.
-    const statusCode = responseInvalid ? 502 : mapResultStatus(status, out.error?.code);
+    delete out.retryable; // computed here only
+    let statusCode = responseInvalid ? 502 : mapResultStatus(status, out.error?.code);
+    // Explicit pause/stop evidence on a cancel keeps it user control.
+    if (statusCode === 499 && (out.client_state?.paused === true || out.client_state?.stopped === true)) statusCode = 423;
     const origin = responseInvalid ? 'mac_response_invalid' : failureOrigin(statusCode);
     if (origin) out.failure_origin = origin;
     if (origin === 'mac_precondition' && preconditionRetryable(out)) out.retryable = true;
+    if (origin === 'cancelled') { out.requires_observation = true; out.automatic_replay_allowed = false; }
     return { device_id: d.device_id, status_code: statusCode, body: out };
   }
 

@@ -350,6 +350,8 @@ const GUIDANCE = {
   needs_app_grant: 'The target app is not authorized yet; the owner was asked on the Mac. Tell the owner, wait for them to allow it, then retry once.',
   blocked_by_policy: 'This action is blocked by local policy. Check the target, secure fields and any protected foreground app. Do not retry, change focus or bypass protection. Wait for the owner and observe again before planning new input.',
   paused: 'The owner paused or stopped Computer Use. Do not auto-Resume; wait for explicit user recovery.',
+  cancelled: 'The call was cancelled (session end, permission loss, disconnect or local cancel); not a Mac failure and not proof of an owner pause. Some input may have landed: observe and verify the effect before re-planning. Do not replay automatically.',
+  cancelled_after_delivery: 'Cancelled after input was delivered. Observe and verify the effect before re-planning. Do not replay automatically.',
   stale_element_index: 'Rejected locally by the gateway before dispatch (not a Mac failure). Observe again and use the new element numbers; do not replay automatically.',
   batch_target_required: 'Rejected locally before dispatch; no step ran. Give the later type a window_id or element index, or split the batch and observe the new target first.',
   error: 'The Mac failed to run the action. Take a fresh screenshot and re-plan; do not repeat blindly.',
@@ -469,7 +471,8 @@ export function interpretExecute(data, { save = saveScreenshot, captureBackend, 
   if (!out.ok) {
     const code = body.error?.code;
     // A window error never overrides a policy stop or pending approval.
-    const byStatus = Object.hasOwn(GUIDANCE, status) && status !== 'error' ? GUIDANCE[status] : null;
+    const byStatus = body.failure_origin === 'cancelled' && Object.hasOwn(GUIDANCE, code) ? GUIDANCE[code]
+      : Object.hasOwn(GUIDANCE, status) && status !== 'error' ? GUIDANCE[status] : null;
     // Older Desktop builds wrap a native policy refusal in an internal error.
     // Keep the original receipt and only narrow the guidance for this case.
     const details = body.error?.details;

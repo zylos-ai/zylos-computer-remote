@@ -254,3 +254,64 @@ test('Desktop not-sent codes map to 409; action_failed stays 500', () => {
   assert.equal(mapResultStatus('error', 'target_identity_required'), 409);
   assert.equal(mapResultStatus('error', 'action_failed'), 500);
 });
+
+// --- momo review round 2 of #19 ---
+test('not_sent with unresolved cleanup/restoration is not retryable; clean not_sent still is', async () => {
+  const { svc, device } = await paired();
+  const act = () => cli(svc, ['act', '[{"type":"click","x":1,"y":1}]', '--no-screenshot']);
+  const reply = step => () => ({ status: 'error', executed: 0, error: { code: 'foreground_resource_busy' },
+    action_results: [{ type: 'click', execution: { delivery_state: 'not_sent', events_posted: 0, ...step } }] });
+  try {
+    device.respond = reply({ cleanup: { attempted: true, completed: false } });
+    const dirty = await act();
+    assert.equal(dirty.json.status_code, 409);
+    assert.equal(dirty.json.retryable, undefined);
+    device.respond = () => ({ status: 'error', executed: 0, error: { code: 'foreground_resource_busy' }, execution: { delivery_state: 'not_sent', cleanup: { attempted: true, completed: false } } });
+    assert.equal((await act()).json.retryable, undefined);
+    device.respond = () => ({ status: 'error', executed: 0, error: { code: 'foreground_resource_busy' },
+      action_results: [{ type: 'click', execution: { delivery_state: 'not_sent' }, transaction: { restoration: { pending: true } } }] });
+    assert.equal((await act()).json.retryable, undefined);
+    device.respond = reply({ cleanup: { attempted: false, completed: true } });
+    assert.equal((await act()).json.retryable, true);
+  } finally { device.close(); await svc.stop(); }
+});
+
+test('upstream retryable:true is stripped; the gateway decides', async () => {
+  const { svc, device } = await paired();
+  const act = () => cli(svc, ['act', '[{"type":"click","x":1,"y":1},{"type":"click","x":2,"y":2}]', '--no-screenshot']);
+  try {
+    device.respond = () => ({ status: 'error', executed: 1, retry_input: false, retryable: true, error: { code: 'stale_target' } });
+    const partial = await act();
+    assert.equal(partial.json.retryable, undefined);
+    assert.equal(partial.json.retry_input, false);
+    for (const [status, code] of [['paused', 'paused'], ['paused', 'emergency_stop']]) {
+      device.respond = () => ({ status, executed: 0, retryable: true, error: { code } });
+      const r = await act();
+      assert.equal(r.json.status_code, 423);
+      assert.equal(r.json.retryable, undefined);
+    }
+  } finally { device.close(); await svc.stop(); }
+});
+
+test('bare cancel is its own origin (499), not user control or Mac failure; explicit pause evidence stays 423', async () => {
+  const { svc, device } = await paired();
+  const act = () => cli(svc, ['act', '[{"type":"click","x":1,"y":1}]', '--no-screenshot']);
+  try {
+    for (const [status, code] of [['paused', 'cancelled'], ['error', 'cancelled'], ['error', 'cancelled_after_delivery']]) {
+      device.respond = () => ({ status, executed: code === 'cancelled' ? 0 : 1, retryable: true, error: { code },
+        effect_reconciliation: { state: 'pending' } });
+      const r = await act();
+      assert.equal(r.json.status_code, 499, `${status}/${code}`);
+      assert.equal(r.json.failure_origin, 'cancelled');
+      assert.equal(r.json.retryable, undefined);
+      assert.equal(r.json.requires_observation, true);
+      assert.equal(r.json.automatic_replay_allowed, false);
+      assert.deepEqual(r.json.effect_reconciliation, { state: 'pending' });
+      assert.match(r.json.agent_instruction, /verify the effect/);
+    }
+    device.respond = () => ({ status: 'paused', executed: 0, error: { code: 'cancelled' }, client_state: { paused: false, stopped: true } });
+    const stopped = await act();
+    assert.equal(stopped.json.status_code, 423);
+    assert.equal(stopped.json.failure_origin, 'user_control');
+  } finally { device.close(); await svc.stop(); }
+});
