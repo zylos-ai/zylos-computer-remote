@@ -353,3 +353,21 @@ test('pending/unknown background tail and other in-progress receipt evidence are
     }
   } finally { device.close(); await svc.stop(); }
 });
+
+test('focus protection: any worker_error or unconfirmed restoration/pending flags block retryable', async () => {
+  const { svc, device } = await paired();
+  const act = () => cli(svc, ['act', '[{"type":"click","x":1,"y":1}]', '--no-screenshot']);
+  const guard = g => () => ({ status: 'error', executed: 0, error: { code: 'foreground_resource_busy' },
+    action_results: [{ type: 'click', execution: { delivery_state: 'not_sent', cleanup: { attempted: false, completed: true } }, transaction: { cua_focus_protection: g } }] });
+  const clean = { selected: true, worker_done: true, finish_wait_timed_out: false, worker_error: null,
+    owner_restoration_verified: true, tail_pending: false, theft_cleanup_pending: false };
+  try {
+    for (const g of [{ worker_error: 'BoundaryDenied' }, { ...clean, worker_error: 'BoundaryDenied' },
+      { ...clean, owner_restoration_verified: undefined }, { ...clean, tail_pending: undefined }, { ...clean, theft_cleanup_pending: true }]) {
+      device.respond = guard(g);
+      assert.equal((await act()).json.retryable, undefined, JSON.stringify(g));
+    }
+    device.respond = guard(clean);
+    assert.equal((await act()).json.retryable, true);
+  } finally { device.close(); await svc.stop(); }
+});

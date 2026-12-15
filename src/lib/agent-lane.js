@@ -192,8 +192,11 @@ function scopeUnresolved(e) {
   if (r && typeof r === 'object' && (r.pending === true || r.restoration_verified === false || (r.attempted === true && r.succeeded !== true))) return true;
   if (e.cleanup_recheck) return true;
   const f = e.cua_focus_protection;
-  if (f?.selected === true && (f.finish_wait_timed_out !== false || f.worker_done !== true || f.tail_pending === true
-    || f.theft_cleanup_pending === true || f.owner_restoration_verified === false)) return true;
+  // Aligned with the native layer: any worker_error blocks; a selected guard
+  // needs worker_error null, restoration confirmed and both pending flags false.
+  if (f && typeof f === 'object' && f.worker_error !== undefined && f.worker_error !== null) return true;
+  if (f?.selected === true && (f.finish_wait_timed_out !== false || f.worker_done !== true || f.worker_error !== null
+    || f.owner_restoration_verified !== true || f.tail_pending !== false || f.theft_cleanup_pending !== false)) return true;
   const k = e.native_key_pairs;
   if (k && (k.release_unresolved === true || k.evidence_valid === false || k.down_post_entered !== k.down_post_returned)) return true;
   if ((Number.isSafeInteger(e.events_posted) && e.events_posted > 0) || (Number.isSafeInteger(e.events_posted_minimum) && e.events_posted_minimum > 0)) return true;
