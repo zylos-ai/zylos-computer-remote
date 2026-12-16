@@ -2,6 +2,11 @@
 
 ## [Unreleased]
 
+## [0.1.8] - 2026-12-16
+
+Paired with OpenMax Computer Use 0.1.18.
+
+- Record signed unpair requests from Workspace-bound devices and let the local Agent list and acknowledge pending reports.
 - Read the renamed AX node field `window_node_index` (Desktop #35), falling back to `window_index` from older Desktop builds; the new name wins when both are present.
 - Add compact AX observation (`--observe ax`, `compact`, `post_state:"ax"`): numbered AX text plus a change summary instead of full snapshot JSON / screenshot.
 - Add element-indexed actions (`element: i`) resolved by the gateway onto refs of the latest snapshot in the same connection+session; stale indexes are refused before dispatch.
