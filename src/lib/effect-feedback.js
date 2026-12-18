@@ -12,7 +12,8 @@ const feedbackScopeReady = conn => conn && conn.pause && conn.pause.emergency_st
 // native/input readiness and is never reset by an idle status or late reply.
 export function markFeedbackUncertain(conn) { if (conn) conn.effectFeedbackUncertain = true; }
 export const feedbackReady = conn => feedbackScopeReady(conn) && conn.state === 'idle'
-  && conn.pending instanceof Map && conn.pending.size === 0 && conn.effectFeedbackUncertain !== true;
+  && conn.pending instanceof Map && conn.pending.size === 0 && conn.effectFeedbackUncertain !== true
+  && conn.focusTailFeedbackPending !== true;
 
 function accessibilityEvidence(r, target) {
   const ax = r.ax;
@@ -28,6 +29,28 @@ export function feedbackNativeOutcomesSafe(result) {
   return result?.native_outcomes === undefined || Array.isArray(result.native_outcomes)
     && result.native_outcomes.every(o => o?.state === 'terminal' && o.mutation_blocked === false
       && o.cleanup?.completed === true && o.cleanup.tail_pending === false);
+}
+
+// Only the new Desktop contract can certify that a pending record describes an
+// already delivered input with a detached owner-focus worker.
+export function pendingFocusTailOutcome(outcome) {
+  return outcome?.state === 'awaiting_focus_tail' && outcome.delivery_state === 'sent'
+    && outcome.mutation_blocked === false && outcome.automatic_replay_allowed === false
+    && outcome.error_code === null && Number.isSafeInteger(outcome.protection_lineage)
+    && outcome.protection_lineage > 0 && outcome.cleanup?.completed === null
+    && outcome.cleanup.target_cleanup_completed === true && outcome.cleanup.tail_pending === true;
+}
+
+export function focusTailFeedbackSnapshot(result) {
+  const snapshot = result?.focus_tail_feedback;
+  if (snapshot?.version !== 1 || !Number.isSafeInteger(snapshot.sequence) || snapshot.sequence <= 0
+    || !['clear', 'pending', 'uncertain'].includes(snapshot.state)) return null;
+  const outcomes = result.native_outcomes ?? [];
+  if (!Array.isArray(outcomes)) return null;
+  const pending = outcomes.some(pendingFocusTailOutcome);
+  if (snapshot.state !== 'uncertain' && pending !== (snapshot.state === 'pending')) return null;
+  if (!outcomes.every(o => pendingFocusTailOutcome(o) || feedbackNativeOutcomesSafe({ native_outcomes: [o] }))) return null;
+  return snapshot;
 }
 
 export function createFeedbackProvenance() {
@@ -59,7 +82,7 @@ export function createFeedbackProvenance() {
       && result?.task_continuation?.current_resource_mutation_allowed !== false
       && !result?.execution?.mutation_blocked;
     return { scope_id:scopeId,binding_hash,kind:observation?'bound_observation':'bound_mutation',started_at_ms:startedAt,
-      usable:result?.status==='ok' && result.executed===1 && feedbackNativeOutcomesSafe(result) && (observation ? (visual || accessibility)
+      usable:result?.status==='ok' && result.executed===1 && feedbackNativeOutcomesSafe(result) && (!result.focus_tail_feedback || result.focus_tail_feedback.state === 'clear') && (observation ? (visual || accessibility)
         && r.content_freshness?.status !== 'may_be_stale' && r.capture_metadata?.on_current_space !== false : safeMutation),
       methods:observation?[...(visual?['visual']:[]),...(accessibility?['accessibility']:[])]:[] };
   }
