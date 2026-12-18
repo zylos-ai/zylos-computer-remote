@@ -155,3 +155,39 @@ test('only complete source witnessed bound rejection avoids new feedback uncerta
   assert.equal(feedbackReady(c),mode==='new',mode);
  }
 });
+
+test('detached, cleanly delivered owner-focus tails temporarily defer feedback and never certify the original pending receipt', async () => {
+  for (const mode of ['clean','legacy','blocked','released','malformed','out_of_order']) {
+    const hub = new Hub({callTimeoutMs:100},{info(){}}), conn = readyConnection();
+    if (mode !== 'legacy') conn.capabilities.push('focus_tail_feedback_v1');
+    hub.register(conn);
+    const result = mutation();
+    result.action_results[0].execution = {
+      delivery_state:'sent', cleanup:{completed:null}, automatic_replay_allowed:false,
+      background_tail:{pending:true,state:'pending',restoration_verified:false,admission:'native_pre_mutation_drain_v1'},
+    };
+    result.native_outcomes = [{state:'awaiting_focus_tail',delivery_state:'sent',mutation_blocked:false,
+      automatic_replay_allowed:false,error_code:null,protection_lineage:1,
+      cleanup:{completed:null,target_cleanup_completed:true,tail_pending:true}}];
+    result.focus_tail_feedback = {version:1,sequence:1,state:'pending'};
+    if (mode === 'malformed') result.native_outcomes[0].cleanup.target_cleanup_completed = false;
+    let p = hub.dispatch(conn.deviceId,{call_id:'pending-tail',actions:action});
+    hub.deliver(conn,{call_id:'pending-tail',...result}); await p;
+    assert.equal(feedbackReady(conn),false,mode);
+    const provenance = createFeedbackProvenance();
+    assert.equal(provenance.context(action,result,'scope',1000).usable,false,mode);
+    const clear = observation();
+    clear.focus_tail_feedback = {version:1,sequence:mode === 'out_of_order' ? 1 : 2,state:mode === 'released' ? 'uncertain' : 'clear'};
+    if (mode === 'blocked') clear.native_outcomes = [{state:'cleanup_unverified',mutation_blocked:true,cleanup:{completed:null,tail_pending:false}}];
+    p = hub.dispatch(conn.deviceId,{call_id:'next-read',actions:observe});
+    hub.deliver(conn,{call_id:'next-read',...clear}); await p;
+    assert.equal(feedbackReady(conn),mode === 'clean',mode);
+    if (mode === 'clean') {
+      const clean = mutation(); clean.focus_tail_feedback = {version:1,sequence:3,state:'clear'};
+      p = hub.dispatch(conn.deviceId,{call_id:'next-clean',actions:action});
+      hub.deliver(conn,{call_id:'next-clean',...clean}); await p;
+      assert.equal(feedbackReady(conn),true);
+      assert.equal(provenance.context(action,clean,provenance.scope(conn),2000).usable,true);
+    }
+  }
+});

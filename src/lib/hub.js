@@ -12,10 +12,10 @@ import { EventEmitter } from 'node:events';
 import { requiredWindowCapabilities } from './window-actions.js';
 import { diagnostic, safeId, requiredPolicyCapabilities } from './diagnostics.js';
 import { UPDATER_DIAGNOSTICS_CAPABILITY } from './updater-diagnostics.js';
-import { markFeedbackUncertain, feedbackNativeOutcomesSafe } from './effect-feedback.js';
+import { markFeedbackUncertain, feedbackNativeOutcomesSafe, focusTailFeedbackSnapshot } from './effect-feedback.js';
 
 const FEEDBACK_READS = new Set(['get_app','get_window','observe_window','screenshot','list_apps','list_windows','ax_inspect','ax_snapshot','wait']);
-function safeMutationFeedbackResult(result) {
+function safeMutationFeedbackResult(result, focusTailSnapshot) {
   const receipts = result?.execution ? [result] : result?.action_results;
   const noDispatch = Array.isArray(receipts) && receipts.length > 0
     && ['stale_observation','stale_handle'].includes(result?.error?.code)
@@ -40,6 +40,13 @@ function safeMutationFeedbackResult(result) {
       && e.events_posted === 0 && e.events_posted_known === true
       && e.mutation_dispatch?.attempted === false && e.mutation_dispatch?.proof === 'bound_window_delivery_callback_not_entered';
     const typedCleanup = c?.requirement === undefined || activationWithoutCleanup || boundRejectedBeforeDispatch;
+    const detachedTail = focusTailSnapshot && result.status === 'ok' && r.failed !== true
+      && c?.completed === null && c.requirement === undefined && e.delivery_state === 'sent'
+      && e.automatic_replay_allowed === false && e.mutation_blocked !== true
+      && e.background_tail?.pending === true && e.background_tail.state === 'pending'
+      && e.background_tail.admission === 'native_pre_mutation_drain_v1'
+      && e.background_tail.restoration_verified === false;
+    if (detachedTail) return true;
     return c?.completed === true && typedCleanup && ['sent','not_sent'].includes(e.delivery_state)
       && (e.delivery_state === 'not_sent' || result.status === 'ok')
       && e.mutation_blocked !== true && e.background_tail?.pending !== true;
@@ -192,9 +199,23 @@ export class Hub extends EventEmitter {
       const receive = (v) => {
         clearTimeout(timer);
         conn.pending.delete(req.call_id);
-        if (messageType !== 'history.request' && !v.lost && !feedbackNativeOutcomesSafe(v.result)) markFeedbackUncertain(conn);
+        const snapshot = conn.capabilities.includes('focus_tail_feedback_v1') && messageType === 'action.request' && !v.lost
+          ? focusTailFeedbackSnapshot(v.result) : null;
+        if (snapshot) {
+          // Late replies cannot clear a newer pending snapshot. Any explicit
+          // uncertainty still poisons the connection, even in an old reply.
+          if (snapshot.state === 'uncertain') markFeedbackUncertain(conn);
+          if (snapshot.sequence > (conn.focusTailFeedbackSequence ?? 0)) {
+            conn.focusTailFeedbackSequence = snapshot.sequence;
+            conn.focusTailFeedbackPending = snapshot.state === 'pending';
+          }
+        } else if (messageType !== 'history.request' && !v.lost && !feedbackNativeOutcomesSafe(v.result)) {
+          markFeedbackUncertain(conn);
+        }
+        if (conn.capabilities.includes('focus_tail_feedback_v1') && v.result?.focus_tail_feedback !== undefined && !snapshot
+          && messageType === 'action.request') markFeedbackUncertain(conn);
         if (mutation && (v.lost ? dispatchState !== 'not_sent'
-          : messageType === 'file.request' ? v.result?.status !== 'ok' : !safeMutationFeedbackResult(v.result))) markFeedbackUncertain(conn);
+          : messageType === 'file.request' ? v.result?.status !== 'ok' : !safeMutationFeedbackResult(v.result, snapshot))) markFeedbackUncertain(conn);
         resolve(v.lost ? { error: 'device_offline', message: 'connection lost during call', dispatch_state: dispatchState } : { result: v.result });
       };
       receive.responseType = {

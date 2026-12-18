@@ -75,7 +75,7 @@ export function resultDiagnostic(result) {
     foreground_context: safeForegroundContext(result?.foreground_context), incident: safeIncident(result?.incident),
     native_outcomes: nativeOutcomeSummary(result?.native_outcomes),
     native_outcome_request: { native_request_id: positive(error.details?.native_request_id),
-      state: pick(error.details?.native_outcome_state, ['awaiting_native', 'terminal', 'helper_exited']) },
+      state: pick(error.details?.native_outcome_state, ['awaiting_native', 'terminal', 'helper_exited', 'awaiting_focus_tail', 'awaiting_observation', 'cleanup_unverified']) },
     receipts: (Array.isArray(result?.action_results) ? result.action_results : []).slice(0, 10).map(value => {
       const r = value && typeof value === 'object' && !Array.isArray(value) ? value : {};
       return {
@@ -211,7 +211,7 @@ export function safeNativeOutcomes(value, { includeBundle = false } = {}) {
   if (!Array.isArray(value)) return null;
   return value.slice(0, 256).map(outcome => ({
     native_request_id: positive(outcome?.native_request_id), method: pick(outcome?.method, OUTCOME_METHODS),
-    state: pick(outcome?.state, ['awaiting_native', 'terminal', 'helper_exited']),
+    state: pick(outcome?.state, ['awaiting_native', 'terminal', 'helper_exited', 'awaiting_focus_tail', 'awaiting_observation', 'cleanup_unverified']),
     resource: { pid: positive(outcome?.resource?.pid),
       ...(includeBundle ? { bundle_id: typeof outcome?.resource?.bundle_id === 'string'
         && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}$/.test(outcome.resource.bundle_id) ? outcome.resource.bundle_id : null } : {}) },
@@ -219,7 +219,9 @@ export function safeNativeOutcomes(value, { includeBundle = false } = {}) {
     delivery_state: pick(outcome?.delivery_state, ['not_sent', 'sent', 'partial', 'partial_or_uncertain', 'uncertain', 'unknown']),
     events_posted: count(outcome?.events_posted), ax_actions_attempted: count(outcome?.ax_actions_attempted),
     focus_preparation_records: count(outcome?.focus_preparation_records),
-    cleanup: { completed: bool(outcome?.cleanup?.completed), tail_pending: bool(outcome?.cleanup?.tail_pending) },
+    cleanup: { completed: bool(outcome?.cleanup?.completed), tail_pending: bool(outcome?.cleanup?.tail_pending),
+      ...(typeof outcome?.cleanup?.target_cleanup_completed === 'boolean' ? { target_cleanup_completed: outcome.cleanup.target_cleanup_completed } : {}) },
+    ...(positive(outcome?.protection_lineage) ? { protection_lineage: positive(outcome.protection_lineage) } : {}),
     error_code: pick(outcome?.error_code, [...ERROR_CODES, 'unknown']),
     mutation_blocked: bool(outcome?.mutation_blocked), automatic_replay_allowed: bool(outcome?.automatic_replay_allowed),
   }));
