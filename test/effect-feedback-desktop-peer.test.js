@@ -18,6 +18,10 @@ for (const pendingTail of [false, true]) test(pendingTail
  const sceneProof={backend:'authorized_window_composite',order_source:'cg_onscreen_only_front_to_back',membership_source:'cg_all_windows_identity_only',relative_order_proof:'cg_above_including_each_selected_source',scene_assurance:'sampled_not_atomic',content_freshness_verified:false,unmasked_display_equivalence:false,source_count:1,sources_truncated:false,sources:[{window_id:456,pid:123,on_screen_rank:2,inventory_index_not_order:12,layer:0,on_current_space:true,frame:{x:0,y:0,width:200,height:100},title:'PRIVATE_PROOF_TITLE'}]};
  let front=owner.bundle_id,value='before',inputCalls=0;
  const helper=pendingTail ? new HelperClient({path:'/unused-native-helper'}) : new EventEmitter(),calls=[];
+ // Use the real HelperClient's JSON-line parser and registry with a local fake
+ // child, because this peer test runs without macOS native input authorization.
+ // The private child/parser seam is confined to this fixture; the Controller,
+ // GatewayClient, Remote hub and feedback CLI use their normal entry points.
  if (pendingTail) helper.child={exitCode:null,killed:false,stdin:{write(line){
   const {id,method}=JSON.parse(line);assert.equal(method,'background_mouse');
   inputCalls++;

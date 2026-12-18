@@ -191,3 +191,53 @@ test('detached, cleanly delivered owner-focus tails temporarily defer feedback a
     }
   }
 });
+
+
+test('inconsistent or malformed focus-tail snapshots never clear feedback uncertainty', async () => {
+  const pendingOutcome = {
+    state: 'awaiting_focus_tail', delivery_state: 'sent', mutation_blocked: false,
+    automatic_replay_allowed: false, error_code: null, protection_lineage: 1,
+    cleanup: { completed: null, target_cleanup_completed: true, tail_pending: true },
+  };
+  const pendingSnapshot = { version: 1, sequence: 1, state: 'pending' };
+  const variants = [
+    ['clear with pending outcome', { ...pendingSnapshot, state: 'clear' }, [pendingOutcome]],
+    ['pending without pending outcome', pendingSnapshot, []],
+    ['invalid sequence', { ...pendingSnapshot, state: 'clear', sequence: 0 }, []],
+    ['invalid version', { ...pendingSnapshot, state: 'clear', version: 2 }, []],
+    ['invalid state', { ...pendingSnapshot, state: 'unknown' }, []],
+    ['mutation blocked', pendingSnapshot, [{ ...pendingOutcome, mutation_blocked: true }]],
+    ['replay allowed', pendingSnapshot, [{ ...pendingOutcome, automatic_replay_allowed: true }]],
+    ['missing lineage', pendingSnapshot, [{ ...pendingOutcome, protection_lineage: undefined }]],
+  ];
+  for (const [name, snapshot, outcomes] of variants) {
+    const hub = new Hub({ callTimeoutMs: 100 }, { info() {} }), conn = readyConnection();
+    conn.capabilities.push('focus_tail_feedback_v1');
+    hub.register(conn);
+    let pending = hub.dispatch(conn.deviceId, { call_id: 'malformed-tail', actions: observe });
+    hub.deliver(conn, { call_id: 'malformed-tail', ...observation(), focus_tail_feedback: snapshot, native_outcomes: outcomes });
+    await pending;
+    assert.equal(feedbackReady(conn), false, name);
+    assert.equal(conn.effectFeedbackUncertain, true, name);
+    pending = hub.dispatch(conn.deviceId, { call_id: 'later-clear', actions: observe });
+    hub.deliver(conn, { call_id: 'later-clear', ...observation(), focus_tail_feedback: { version: 1, sequence: 2, state: 'clear' } });
+    await pending;
+    assert.equal(feedbackReady(conn), false, name + ' cannot clear prior uncertainty');
+  }
+});
+
+test('a detached receipt without negotiated snapshot evidence remains permanently uncertain', async () => {
+  const hub = new Hub({ callTimeoutMs: 100 }, { info() {} }), conn = readyConnection();
+  hub.register(conn);
+  const result = mutation();
+  result.action_results[0].execution = {
+    delivery_state: 'sent', cleanup: { completed: null }, automatic_replay_allowed: false,
+    background_tail: { pending: true, state: 'pending', restoration_verified: false, admission: 'native_pre_mutation_drain_v1' },
+  };
+  result.focus_tail_feedback = { version: 1, sequence: 1, state: 'clear' };
+  const pending = hub.dispatch(conn.deviceId, { call_id: 'unnegotiated-tail', actions: action });
+  hub.deliver(conn, { call_id: 'unnegotiated-tail', ...result });
+  await pending;
+  assert.equal(conn.effectFeedbackUncertain, true);
+  assert.equal(feedbackReady(conn), false);
+});

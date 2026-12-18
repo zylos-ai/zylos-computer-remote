@@ -207,10 +207,13 @@ fresh evidence before any NEW action. None authorizes automatic input replay.
 Honor `current_resource_mutation_allowed:false`: a task may continue with safe
 reads or independent work while the current input resource remains blocked.
 `foreground_escalation:"forbidden"` overrides the preferred preparation ladder.
-Read `native_outcomes` on subsequent read-only results to inspect timed-out native
-requests: `awaiting_native` is pending; `terminal` is a received final reply;
-`helper_exited` does not prove cleanup. Inspect `mutation_blocked`, delivery and
-cleanup together. A terminal reply or idle status alone never authorizes replay.
+Read `native_outcomes` on subsequent read-only results to inspect tracked native
+requests. `awaiting_native` awaits a reply, `terminal` records a final reply,
+`awaiting_focus_tail` records pending owner-focus cleanup, and
+`awaiting_observation` records a pending pointer-cleanup recheck. `helper_exited`
+and `cleanup_unverified` require further evidence. Inspect `mutation_blocked`,
+delivery and cleanup together. A terminal reply or idle status alone never
+authorizes replay.
 `foreground_context.before/after` and restoration status describe a possible
 agent-planned recovery, not an automatic restoration command. `preserve_user_choice`
 must not be overridden by restoring an old foreground.
@@ -346,10 +349,23 @@ promoted. Feedback does not clear any resource barrier, grant, Pause or Stop.
 Feedback writes require current pairing, a live known unpaused client and the
 same connection/control scope as the operation. The client must be idle with no
 pending request on any lane, including upload begin/chunk/commit. An uncertain
-mutation timeout, incomplete cleanup, unresolved native outcome or malformed upload
-acknowledgement blocks all feedback writes on that connection, including negative
-verdicts. An idle status or late reply does not clear this feedback-only marker.
-Reconnection changes provenance scope; it never clears native resource hazards or
+mutation timeout, unverified cleanup outside the proven detached-tail contract,
+unresolved native outcome or malformed upload acknowledgement blocks all feedback
+writes on that connection, including negative verdicts. An idle status or late
+reply cannot clear this feedback-only marker.
+
+A client advertising `focus_tail_feedback_v1` can report an exactly proven,
+already delivered mutation with target cleanup complete and owner-focus cleanup
+still pending. The gateway temporarily defers all feedback writes until a later,
+newer `focus_tail_feedback` snapshot confirms `clear`. The original pending
+mutation receipt remains permanently ineligible for feedback, even after that
+worker settles. A later clean mutation and fresh observation may acquire new
+provenance. An `uncertain` snapshot, malformed or inconsistent evidence, or an
+unresolved native mutation preserves the connection's permanent uncertainty
+marker. Older or equal sequence numbers cannot clear a newer pending snapshot.
+Use the actual observation to plan subsequent input under `task_continuation`.
+
+Reconnection changes provenance scope. It never clears native resource hazards or
 authorizes replay, and old records cannot acquire new feedback under the new scope.
 A new bound-window stale observation/handle rejection can carry explicit
 source-derived `mutation_dispatch` proof that its delivery callback was never

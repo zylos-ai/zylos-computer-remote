@@ -40,10 +40,36 @@ Verify the app's effect separately after its matched key-release receipt.
 secure fields and monitoring failures. `current_resource_mutation_allowed:false`
 keeps that write resource blocked even when read-only recovery is allowed.
 Subsequent read-only results can include bounded `native_outcomes`, keyed by
-`native_request_id`, with `awaiting_native|terminal|helper_exited` state,
-`mutation_blocked`, counts and cleanup evidence. A late reply or helper exit is
-not itself proof that cleanup succeeded. No input payload is returned by this
-outcome interface, and no outcome authorizes automatic write replay.
+`native_request_id`, with `awaiting_native`, `terminal`, `helper_exited`,
+`awaiting_focus_tail`, `awaiting_observation` or `cleanup_unverified` state,
+`mutation_blocked`, counts and cleanup evidence. A late reply or helper exit alone
+provides insufficient proof of successful cleanup. No input payload is returned
+by this outcome interface, and no outcome authorizes automatic write replay.
+
+### Detached owner-focus cleanup and effect feedback
+
+The `focus_tail_feedback_v1` Desktop capability advertises a versioned
+`focus_tail_feedback` snapshot in raw action results. The snapshot has `version: 1`,
+a positive increasing integer `sequence` and a `state` of `clear`, `pending` or
+`uncertain`. `pending` requires at least one outcome with `awaiting_focus_tail`,
+`delivery_state: sent`, `mutation_blocked: false`,
+`automatic_replay_allowed: false`, a positive `protection_lineage`, no error,
+`cleanup.completed: null`, `cleanup.target_cleanup_completed: true` and
+`cleanup.tail_pending: true`. Every other outcome must meet the established
+terminal-cleanup contract. A matching successful mutation receipt may report
+`cleanup.completed: null` and `background_tail.admission:
+native_pre_mutation_drain_v1` with pending owner cleanup. A verified terminal event
+allows Desktop to retire that outcome. The next valid higher-sequence clear
+snapshot restores eligibility for future feedback. The original pending mutation
+receipt remains ineligible. Genuine uncertainty, unverified owner authority
+release and inconsistent snapshots leave feedback blocked on that connection.
+The snapshot changes feedback eligibility only. Input admission and replay follow
+the existing desktop continuation contract.
+
+Deploy the supporting Remote version before Desktop adds this capability. A new
+Remote paired with an older Desktop uses the existing feedback contract. An older
+Remote paired with the new Desktop fails closed for feedback after the first
+pending owner-focus result. Roll back Desktop before an older Remote if necessary.
 
 ### Continue after an unverified effect or foreground change
 
