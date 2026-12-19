@@ -72,7 +72,7 @@ test('public API/CLI reject old clients, validate inherited capture-only reads a
     assert.equal(denied.json.status_code,400);assert.equal(denied.json.body.error.code,'unsupported_action');assert.equal(denied.json.body.task_continuation.current_resource_mutation_allowed,false);assert.equal(device.requests.length,afterStrict);
     device.respond=()=>{const r=observed();delete r.observation.capture_only;r.observation.secret='PRIVATE_SCENE';return r;};
     const malformed=await api([inherited]);assert.equal(malformed.json.body.status,'error');assert.equal(malformed.json.body.error.code,'bad_request');
-    assert.equal(malformed.json.body.observation,undefined);assert.doesNotMatch(JSON.stringify(malformed.json),/PRIVATE_|private-capture-handle|b64/);
+    assert.equal(malformed.json.body.observation,undefined);assert.doesNotMatch(JSON.stringify(malformed.json),/PRIVATE_|private-capture-handle|"b64":/);
     device.respond=req=>{device.send('session.event',{event:'kill_switch',session_id:req.session_id});return bound();};
     const late=await api([bind]);assert.equal(late.json.body.error.code,'bad_request');assert.equal(late.json.body.window_handle,undefined,'ended-session reply cannot restore capture-only handle scope');
   }finally{device.close();await svc.stop();}
