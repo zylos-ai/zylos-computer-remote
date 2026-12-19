@@ -1,5 +1,6 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
+import { sanitizeHistoryDetails } from '../src/lib/client-history-detail.js';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
@@ -304,5 +305,13 @@ test('client history uses an authenticated read only on a compatible online Mac'
     dev.close();
     await svc.stop();
     fs.rmSync(svc.dir, { recursive: true, force: true });
+  }
+});
+
+test('history detail retains focus handoff and cleanup errors without private messages', () => {
+  for (const code of ['focus_handoff_pending', 'background_cleanup_pending']) {
+    const details = sanitizeHistoryDetails({ failure: { code, message: 'private window' } });
+    assert.equal(details.failure.code, code);
+    assert.doesNotMatch(JSON.stringify(details), /private window/);
   }
 });
