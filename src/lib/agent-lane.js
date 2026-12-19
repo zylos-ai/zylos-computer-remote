@@ -14,6 +14,8 @@ import { AX_PAGE_ACTIONS, isAxPageAction, validateAxPageRequest, requiredSemanti
 
 import http from 'node:http';
 import { CaptureOnlyScope, captureOnlyFailure } from './capture-only.js';
+import { accountDeviceView } from './account-session.js';
+import { createExecRequests } from './command-exec.js';
 import { StrictAxObservationScope, strictAxObservationFailure } from './strict-ax-observation.js';
 import { sanitizeKeyboardDiagnosticResult, keyboardDiagnosticFailure } from './keyboard-diagnostics-result.js';
 import {sanitizeForegroundOwnerResult,foregroundOwnerFailure} from './foreground-owner-result.js';
@@ -144,7 +146,7 @@ export function validateActions(actions, maxBatch, targetApp = null) {
 export const MAC_PRECONDITION_CODES = new Set(['stale_ref', 'stale_target', 'stale_handle', 'stale_observation',
   'ambiguous_target', 'capture_geometry_mismatch', 'element_not_found', 'window_not_found', 'busy', 'foreground_resource_busy',
   // Desktop: input was explicitly not sent because the target could not be proven.
-  'foreground_target_changed', 'target_identity_required']);
+  'foreground_target_changed', 'target_identity_required', 'session_not_on_console', 'console_session_unknown']);
 // Owner pause / emergency stop (Desktop status 'paused', codes paused|emergency_stop|cancelled):
 // a user control decision, not a Mac execution failure.
 export const USER_CONTROL_CODES = new Set(['paused', 'emergency_stop']);
@@ -278,6 +280,7 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
     return {
       device_id: d.device_id,
       name: d.name,
+      ...accountDeviceView(d, c, now()),
       online: !!c,
       ...(c ? { pause: c.pause || {}, capabilities: [...c.capabilities], ...(c.clientBuild ? { client_build: c.clientBuild } : {}) } : {}),
       ...(c ? { state: c.state, permissions: c.permissions, authorization: c.authorization, displays: c.displays, connected_at: new Date(c.connectedAt).toISOString() } : {}),
@@ -302,6 +305,7 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
     throw Object.assign(new Error(`several Macs are paired (${all.map((d) => `${d.name}=${d.device_id}`).join(', ')}) - pass --device <id>`), { status: 409, code: 'needs_selection' });
   }
 
+  const commands = createExecRequests({ resolveDevice, hub, now });
   const files = createFileRequests({ resolveDevice, hub, now });
   const updaterDiagnostics = createUpdaterDiagnostics({ resolveDevice, hub });
   const feedbackProvenance = createFeedbackProvenance();
@@ -627,6 +631,7 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
         log.info(`pair-code: issued (expires ${c.expires_at})`);
         return sendJSON(res, 200, { ...c, ttl_s: Math.round(cfg.pairingTtlMs / 1000) });
       }
+      if (req.method === 'POST' && p === '/v1/exec') return sendJSON(res, 200, await commands(await readJSON(req, 512 * 1024)));
       if (req.method === 'POST' && p === '/v1/files') return sendJSON(res, 200, await fileRequest(await readJSON(req, 96 * 1024)));
       if (req.method === 'POST' && p === '/v1/execute') return sendJSON(res, 200, await execute(await readJSON(req, MAX_BODY)));
       if (req.method === 'POST' && p === '/v1/unpair') {

@@ -10,6 +10,8 @@ import path from 'node:path';
 import crypto from 'node:crypto';
 import { hashPairingCode, newPairingCode, normalizePairingCode, PAIRING_CODE_LEN } from './crypto.js';
 
+import { safeAccountIdentity } from './account-session.js';
+
 const WORKSPACE_FENCE_RETENTION_MS = 24 * 60 * 60_000;
 const WORKSPACE_UNPAIR_REPORT_RETENTION_MS = 7 * WORKSPACE_FENCE_RETENTION_MS;
 const WORKSPACE_UNPAIR_PAGE_SIZE = 50;
@@ -113,13 +115,14 @@ export class DeviceStore {
   list() { return [...this.devices.values()]; }
 
   /** point = 65-byte uncompressed public key. */
-  add({ point, name, osVersion, clientVersion, now, workspaceReceipt, manual = false }) {
+  add({ point, name, osVersion, clientVersion, accountIdentity, now, workspaceReceipt, manual = false }) {
     const d = {
       device_id: crypto.randomUUID(),
       name: name || 'Mac',
       public_key: point.toString('base64'),
       os_version: osVersion || '',
       client_version: clientVersion || '',
+      ...safeAccountIdentity(accountIdentity),
       created_at: new Date(now).toISOString(),
       last_seen_at: null,
       ...(manual ? { pairing_source: 'manual' } : {}),

@@ -6,6 +6,7 @@
  *   computer.js pair-code [--name NAME]          one-shot pairing code (10 min)
  *   computer.js devices                          paired Macs, online / last seen
  *   computer.js health                           gateway liveness only; no screenshot/input
+ *   computer.js exec '<json>' --device ID      start/status/cancel/input for an authorized client command; never retries
  *   computer.js diagnostics [--device ID]        cached read-only updater diagnostics; no update check
  *   computer.js client-history-detail --id HISTORY_ID [--device ID]
  *   computer.js client-history [--device ID] [--app BUNDLE] [--limit 20]
@@ -44,6 +45,7 @@ import { pullFile } from './file-pull.js';
 import { pushFile } from './file-push.js';
 import { validateHistoryQuery, validateEffectFeedback, validateClientHistoryQuery } from '../src/lib/history.js';
 import { CliTiming, timingOptions, readTimingSummary } from './cli-timing.js';
+import { validateExecRequest } from '../src/lib/command-exec.js';
 import { validateFileRequest } from '../src/lib/file-transfer.js';
 
 let activeTiming = null;
@@ -134,6 +136,7 @@ export function parseArgs(argv) {
     else if (a === '--allow-foreground') opts.allowForeground = true;
     else opts._.push(a);
   }
+  if (opts._[0] === 'exec' && (duplicate || missing)) throw Object.assign(new Error('Duplicate or missing command option'), { code: 'invalid_exec_request' });
   if (opts._[0] === 'files' && ['request-root', 'request-status', 'request-cancel'].includes(opts._[1]) && (duplicate || missing)) throw Object.assign(new Error(duplicate ? 'Duplicate directory request option' : 'Directory request option requires a value'), { code: 'invalid_file_request' });
   if (opts._[0] === 'client-history-detail' && (duplicate || missing)) {
     throw Object.assign(new Error('Client history options must be unique and have a value'), { code: 'invalid_client_history_query' });
@@ -191,7 +194,21 @@ export function rootRequestParams(opts) {
   return validateFileRequest({ op, request_id: initial ? opts.requestId : opts._[2], ...(initial ? { reason: opts.reason } : {}) });
 }
 
+export function execParams(opts) {
+  if (opts._.length !== 2 || Object.keys(opts).some(key => !['_', 'device'].includes(key))) throw Object.assign(new Error("Use exec '<json>' --device ID"), { code: 'invalid_exec_request' });
+  let body;
+  try { body = JSON.parse(opts._[1]); } catch { throw Object.assign(new Error('Invalid command JSON'), { code: 'invalid_exec_request' }); }
+  if (!body || typeof body !== 'object' || Array.isArray(body) || Object.hasOwn(body, 'device')) throw Object.assign(new Error('Select device with --device only'), { code: 'invalid_exec_request' });
+  const request = { ...body, device: opts.device };
+  validateExecRequest(request);
+  return request;
+}
+
 const COMMANDS = {
+  exec: async opts => {
+    const data = await call('POST', '/v1/exec', execParams(opts));
+    return { device_id: data.device_id, status_code: data.status_code, ...data.body, ok: data.status_code === 200 && data.body?.status === 'ok' };
+  },
   'timing-summary': async o => {
     if (Object.keys(o).some(k => k !== '_') || o._.length !== 1) throw Object.assign(new Error('timing-summary reads timing-only NDJSON from stdin and accepts no flags'), { code: 'invalid_timing_metadata' });
     return readTimingSummary(process.stdin);

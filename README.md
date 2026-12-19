@@ -25,6 +25,15 @@ Pairing codes are in memory only (SHA-256), one-shot, 10 min TTL; bad codes
 are limited to 10 per client IP and 50 overall per 10 min.
 
 
+Account-aware clients report optional `macos_user`, `macos_uid`,
+`is_console_user`, `console_user`, `console_uid`, and
+`account_session_checked_at` on pair/auth/status. The agent's device list includes
+these nullable fields to distinguish multiple macOS login accounts on one Mac.
+Only static client identity is persisted; current console state expires after
+30 seconds and is always unknown offline. Missing legacy fields remain unknown.
+This metadata is not GUI permission or proof that the screen is unlocked.
+See `SKILL.md` for selection and session-switch guidance.
+
 ## Workspace device enrollment
 
 The authenticated loopback Agent lane issues a five-minute ticket with

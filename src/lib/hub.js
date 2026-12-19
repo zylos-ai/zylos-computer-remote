@@ -1,3 +1,4 @@
+import { COMMAND_EXEC_CAPABILITY } from './command-exec.js';
 import { CLIENT_HISTORY_DETAIL } from './client-history-detail.js';
 import { CLIENT_HISTORY } from './history.js';
 import { requiredSemanticActionCapabilities } from './semantic-action-contract.js';
@@ -175,6 +176,7 @@ export class Hub extends EventEmitter {
   dispatch(deviceId, req, messageType = 'action.request') {
     const conn = this.live(deviceId);
     if (!conn) return Promise.resolve({ error: 'device_offline', dispatch_state: 'not_sent' });
+    if (messageType === 'exec.request' && !conn.capabilities.includes(COMMAND_EXEC_CAPABILITY)) return Promise.resolve({ error: 'capability_unavailable', dispatch_state: 'not_sent' });
     if (messageType === 'history.request' && (!conn.capabilities.includes(CLIENT_HISTORY) ||
       req.history_id !== undefined && !conn.capabilities.includes(CLIENT_HISTORY_DETAIL))) {
       return Promise.resolve({ error: 'capability_unavailable', dispatch_state: 'not_sent' });
@@ -219,6 +221,7 @@ export class Hub extends EventEmitter {
         resolve(v.lost ? { error: 'device_offline', message: 'connection lost during call', dispatch_state: dispatchState } : { result: v.result });
       };
       receive.responseType = {
+        'exec.request': 'exec.result',
         'file.request': 'file.result',
         'diagnostics.request': 'diagnostics.result',
         'history.request': 'history.result',
@@ -238,6 +241,7 @@ export class Hub extends EventEmitter {
   }
 
   deliver(conn, result, responseType = 'action.result') {
+    if (this.live(conn.deviceId) !== conn) return false;
     const resolve = conn.pending.get(result.call_id);
     if (!resolve || resolve.responseType !== responseType) return false;
     resolve({ result });
