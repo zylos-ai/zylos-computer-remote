@@ -163,4 +163,7 @@ acknowledge `capture_only:true`, `diagnostic_only:true` and
 `visual_actionable:false`. The gateway checks these fields before publishing
 results or saving a raster. It refuses `act_window` on a known capture-only
 handle and refuses conversion between strict AX and capture-only handles.
-Normal interaction requires a separate binding and fresh authorization.
+Normal interaction requires a separate binding and fresh authorization. The
+gateway tracks up to 128 capture-only handles per connection/session and
+evicts the oldest when the scope fills. Desktop independently validates every
+handle and rejects expired bindings.

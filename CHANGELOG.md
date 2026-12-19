@@ -2,6 +2,12 @@
 
 ## [Unreleased]
 
+- Report macOS account identity and current console session for capable clients. Account-session refusals require owner action before continuing.
+- Add the capability-negotiated host command and stdin protocol, with explicit local authorization and bounded receipts.
+- Support exact-window capture-only observations, with pixel-only bindings and no input authority.
+- Add opt-in app authorization outcome notifications via `COMPUTER_REMOTE_C4_SINGLE_ORIGIN` and `COMPUTER_REMOTE_C4_CONTROL_SCRIPT`.
+- Support the persistent optional `manual-agent-name` file when the environment setting is absent.
+
 - Support Desktop's `focus_tail_feedback_v1` capability and versioned `focus_tail_feedback` snapshots. Proven pending owner-focus cleanup temporarily defers effect feedback until a newer verified clear snapshot arrives. Future clean receipts can acquire provenance. The original pending receipt stays ineligible and genuine uncertainty remains sticky.
 - Publish allowlisted pending and unresolved outcome states, target-cleanup evidence and protection lineage through the diagnostics serializer.
 - Deploy Remote before the Desktop build advertising this capability. Older Desktop clients retain the existing contract. Older Remote versions fail closed for effect feedback on pending-tail Desktop receipts.

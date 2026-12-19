@@ -522,7 +522,9 @@ Use exact-window operations for normal app work. Read
 [window-operations](references/window-operations.md) for fields, coordinate
 mapping, route behavior and explicit compatibility interfaces. See
 [Delivery and effect](references/window-operations.md#delivery-and-effect)
-when a click returns success but the UI remains unchanged.
+when a click returns success but the UI remains unchanged. For a pixel-only
+read of an exact window, see [Capture-only window observations](references/window-operations.md#capture-only-window-observations).
+This mode grants no input authority.
 
 1. Bind with `get_window` using an app bundle ID. If several windows are returned,
    select the intended fresh PID/window ID explicitly. `get_app` is optional.

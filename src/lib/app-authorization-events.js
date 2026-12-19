@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
 import { execFile } from 'node:child_process';
 export const APP_AUTHORIZATION_EVENTS = 'app_authorization_events_v1';
 const validId = v => typeof v === 'string' && /^[A-Za-z0-9-]{1,128}$/.test(v);
@@ -9,7 +10,17 @@ const controls = c => c && c.paused !== true && c.pause?.paused !== true && ['id
 // C4 currently targets one local runtime queue, not arbitrary agent sessions.
 // Opt-in asserts this gateway belongs exclusively to that origin runtime.
 export function createC4GrantNotifier({ script, singleOrigin = false, run = execFile } = {}) {
-  const available = singleOrigin === true && typeof script === 'string' && script.startsWith('/');
+  let available = false;
+  if (singleOrigin === true && typeof script === 'string' && script.startsWith('/')) {
+    try {
+      if (fs.statSync(script).isFile()) {
+        fs.accessSync(script, fs.constants.R_OK);
+        available = true;
+      }
+    } catch {
+      // The optional adapter cannot deliver without a readable script.
+    }
+  }
   return { available, async notify(event) {
     if (!available) return { status: 'unavailable' };
     const content = 'Computer app authorization outcome (notification only): ' + JSON.stringify(event)

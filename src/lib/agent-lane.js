@@ -214,7 +214,8 @@ function cleanupUnresolved(r) {
 // Retryable only when nothing could have been delivered, cleanup/restoration
 // is resolved and Desktop did not forbid retrying. Never trusts an upstream flag.
 export function preconditionRetryable(out) {
-  if (out?.executed !== 0 || out.retry_input === false || out.error?.code === 'delivery_uncertain') return false;
+  if (out?.executed !== 0 || out.retry_input === false || out.task_continuation?.task_continuation_allowed === false
+    || ['delivery_uncertain', 'session_not_on_console', 'console_session_unknown'].includes(out.error?.code)) return false;
   const notSent = v => v === undefined || v === null || v === 'not_sent';
   if (!notSent(out.execution?.delivery_state) || cleanupUnresolved(out)) return false;
   return !(Array.isArray(out.action_results) && out.action_results.some(r => r?.retry_input === false

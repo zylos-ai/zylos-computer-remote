@@ -31,9 +31,10 @@ function manualAgentName(dir) {
   let name = process.env.COMPUTER_REMOTE_AGENT_NAME;
   if (name === undefined) {
     try {
-      name = fs.readFileSync(path.join(dir, 'manual-agent-name'), 'utf8');
+      const file = path.join(dir, 'manual-agent-name');
+      if (fs.statSync(file).isFile()) name = fs.readFileSync(file, 'utf8');
     } catch (error) {
-      if (error.code !== 'ENOENT') throw error;
+      if (error.code !== 'ENOENT') console.warn('Unable to read optional manual Agent name:', error.code);
     }
   }
   return name?.trim().slice(0, 120) || null;

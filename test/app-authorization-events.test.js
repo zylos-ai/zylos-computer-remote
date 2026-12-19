@@ -4,6 +4,7 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import { GrantWatchRegistry, createC4GrantNotifier, APP_AUTHORIZATION_EVENTS } from '../src/lib/app-authorization-events.js';
+import { Hub, DeviceConn } from '../src/lib/hub.js';
 import { startService, postJSON, SimDevice } from './helpers.js';
 const tick = () => new Promise(r => setImmediate(r));
 function fixture({ ttlMs = 100, max = 64, notify } = {}) {
@@ -45,12 +46,22 @@ test('bounds, missing capability/control, failed adapter and cancellation before
   y.registry.event(y.conn, y.event); y.conn.state = 'paused'; await tick();
   assert.equal(y.received.length, 0); assert.equal(y.registry.snapshot().outcomes[0].status, 'cancelled');
 });
-test('adapter never invokes unsupported target and uses bounded execFile, truthful queue proof', async () => {
+test('adapter never invokes unsupported target and uses bounded execFile, truthful queue proof', async t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grant-adapter-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const script = path.join(dir, 'c4.js');
+  fs.writeFileSync(script, '');
   let calls = 0;
-  const run = (exe, args, opts, callback) => { calls++; assert.equal(exe, process.execPath); assert.equal(args[0], '/fixture/c4.js'); assert.equal(opts.timeout, 5000); assert.ok(args.includes('--no-ack-suffix')); assert.ok(!args.includes('--group')); callback(null, 'OK: enqueued control 42\n'); };
-  assert.equal((await createC4GrantNotifier({ script: '/fixture/c4.js', run }).notify({})).status, 'unavailable'); assert.equal(calls, 0);
-  assert.equal((await createC4GrantNotifier({ script: '/fixture/c4.js', singleOrigin: true, run }).notify({ outcome: 'allowed' })).status, 'queued');
-  assert.equal((await createC4GrantNotifier({ script: '/fixture/c4.js', singleOrigin: true, run: (a,b,c,cb) => cb(null, 'not queued') }).notify({})).status, 'failed');
+  const run = (exe, args, opts, callback) => { calls++; assert.equal(exe, process.execPath); assert.equal(args[0], script); assert.equal(opts.timeout, 5000); assert.ok(args.includes('--no-ack-suffix')); assert.ok(!args.includes('--group')); callback(null, 'OK: enqueued control 42\n'); };
+  assert.equal((await createC4GrantNotifier({ script, run }).notify({})).status, 'unavailable'); assert.equal(calls, 0);
+  for (const invalid of [path.join(dir, 'missing'), dir]) {
+    const adapter = createC4GrantNotifier({ script: invalid, singleOrigin: true, run });
+    assert.equal(adapter.available, false);
+    assert.equal((await adapter.notify({})).status, 'unavailable');
+  }
+  assert.equal(calls, 0);
+  assert.equal((await createC4GrantNotifier({ script, singleOrigin: true, run }).notify({ outcome: 'allowed' })).status, 'queued');
+  assert.equal((await createC4GrantNotifier({ script, singleOrigin: true, run: (a,b,c,cb) => cb(null, 'not queued') }).notify({})).status, 'failed');
 });
 test('real gateway WS correlation invokes isolated C4 executable once with safe payload', async t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'grant-c4-fixture-'));
@@ -88,7 +99,12 @@ test('real gateway WS correlation invokes isolated C4 executable once with safe 
     return { status: 'needs_app_grant', executed: 0, error: { code: 'app_not_granted', details: { app_grant: { bundle_id: 'app.fixture' } } }, app_authorization_watch: { id: req.authorization_watch_id, bundle_id: 'app.fixture' } };
   };
   await postJSON(svc.agentURL + '/v1/execute', { action: 'computer.batch', params: { actions: [{ type: 'list_apps' }], screenshot_after: false } }, headers);
-  await new Promise(r => setTimeout(r, 30));
+  // WebSocket results follow the two status frames and stale event. A
+  // consumed watch records queueing before spawning the C4 executable, so
+  // query the registry as evidence independent of child-process scheduling.
+  const afterStale = await fetch(svc.agentURL + '/v1/authorization-events', { headers }).then(r => r.json());
+  assert.equal(afterStale.outcomes.length, 1);
+  assert.equal(afterStale.outcomes[0].status, 'queued');
   assert.equal(fs.readFileSync(output, 'utf8').trim().split('\n').length, 1);
 
 });
@@ -118,6 +134,29 @@ test('default configuration does not advertise grant notifications or issue watc
   await sim.pair(pair.json.code);
   const { authOK } = await sim.connect({ capabilities: [APP_AUTHORIZATION_EVENTS, 'background_preferred_policy_v1'] });
   assert.equal(authOK.capabilities.app_authorization_events_v1, false);
+  sim.send('status', { state: 'idle', pause: { epoch: 'epoch', generation: 0, emergency_stop: false, reason: null }, authorization: { revision: 1 } });
+  const response = await postJSON(svc.agentURL + '/v1/execute', { action: 'computer.batch', params: { actions: [{ type: 'list_apps' }], screenshot_after: false } }, headers);
+  assert.equal(response.status, 200);
+  assert.equal(sim.requests.length, 1);
+  assert.equal(Object.hasOwn(sim.requests[0], 'authorization_watch_id'), false);
   const snapshot = await fetch(svc.agentURL + '/v1/authorization-events', { headers }).then(r => r.json());
   assert.deepEqual(snapshot, { available: false, target: null, pending: 0, outcomes: [] });
+});
+
+test('disabled notification bypasses watcher begin and result during ordinary action dispatch', async () => {
+  const sent = [];
+  const hub = new Hub({ callTimeoutMs: 100 }, { info() {} });
+  const conn = new DeviceConn({ readyState: 1, send: wire => sent.push(JSON.parse(wire)) }, 'fixture');
+  conn.capabilities = ['background_preferred_policy_v1', APP_AUTHORIZATION_EVENTS];
+  hub.register(conn);
+  let watcherCalls = 0;
+  hub.grantEvents.begin = () => { watcherCalls++; return null; };
+  hub.grantEvents.result = () => { watcherCalls++; };
+  const dispatched = hub.dispatch('fixture', { call_id: 'call', session_id: 'session',
+    actions: [{ type: 'list_apps' }], interaction_policy: 'background_preferred' });
+  assert.equal(sent.length, 1);
+  assert.equal(Object.hasOwn(sent[0], 'authorization_watch_id'), false);
+  hub.deliver(conn, { call_id: 'call', status: 'ok', executed: 1 });
+  assert.equal((await dispatched).result.status, 'ok');
+  assert.equal(watcherCalls, 0);
 });

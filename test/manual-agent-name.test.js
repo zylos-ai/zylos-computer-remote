@@ -50,6 +50,9 @@ test('manual Agent name file is a persistent fallback and environment has priori
   process.env.COMPUTER_REMOTE_DATA_DIR = dir;
   delete process.env.COMPUTER_REMOTE_AGENT_NAME;
   assert.equal(loadConfig().manualAgentName, null);
+  fs.mkdirSync(join(dir, 'manual-agent-name'));
+  assert.equal(loadConfig().manualAgentName, null);
+  fs.rmdirSync(join(dir, 'manual-agent-name'));
   fs.writeFileSync(join(dir, 'manual-agent-name'), ' Persistent Agent \n');
   assert.equal(loadConfig().manualAgentName, 'Persistent Agent');
   process.env.COMPUTER_REMOTE_AGENT_NAME = 'Environment Agent';

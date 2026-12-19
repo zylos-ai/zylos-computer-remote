@@ -156,7 +156,8 @@ with unrecorded pairing sources omit this field.
 The environment setting has priority, including an explicitly empty value.
 For PM2-managed installations, the optional UTF-8 file `manual-agent-name`
 in the gateway data directory provides a restart- and upgrade-persistent
-fallback. The name is trimmed and bounded to 120 characters.
+fallback. The name is trimmed and bounded to 120 characters. A missing, unreadable
+or non-regular file leaves the optional name unset.
 
 ### App authorization outcome notifications
 
@@ -164,7 +165,8 @@ The authenticated Desktop client can send a correlated outcome after an app
 authorization prompt. A gateway dedicated to a single origin runtime can
 enable C4 notifications by configuring both `COMPUTER_REMOTE_C4_SINGLE_ORIGIN=true`
 and `COMPUTER_REMOTE_C4_CONTROL_SCRIPT` as the absolute path to its trusted
-C4 control script. Deployments that serve multiple origin runtimes must leave
+readable, regular C4 control script. A missing or unreadable script disables
+notification capability. Deployments that serve multiple origin runtimes must leave
 this option disabled until routing can identify the original runtime.
 
 The feature is disabled by default. It negotiates support per connection,
