@@ -9,6 +9,7 @@ import { requiredSemanticActionCapabilities } from './semantic-action-contract.j
 // action.request / action.result.
 
 import crypto from 'node:crypto';
+import { GrantWatchRegistry } from './app-authorization-events.js';
 import { EventEmitter } from 'node:events';
 import { requiredWindowCapabilities } from './window-actions.js';
 import { diagnostic, safeId, requiredPolicyCapabilities } from './diagnostics.js';
@@ -97,10 +98,11 @@ export class DeviceConn {
 }
 
 export class Hub extends EventEmitter {
-  constructor(cfg, log) {
+  constructor(cfg, log, grantNotifier) {
     super();
     this.cfg = cfg;
     this.log = log;
+    this.grantEvents = new GrantWatchRegistry({ hub: this, notifier: grantNotifier });
     this.conns = new Map();    // device_id -> DeviceConn
     this.sessions = new Map(); // device_id -> {id, lastUsed, actions[]}
   }
@@ -189,18 +191,21 @@ export class Hub extends EventEmitter {
       const missing = [...required].filter(capability => !conn.capabilities.includes(capability));
       if (missing.length) return Promise.resolve({ error: 'capability_unavailable', missing_capabilities: missing, dispatch_state: 'not_sent' });
     }
+    const grantWatch = messageType === 'action.request' ? this.grantEvents.begin(conn, req) : null;
     const mutation = messageType === 'action.request' && (req.actions || []).some(a => !FEEDBACK_READS.has(a?.type))
       || messageType === 'file.request' && req.op?.startsWith('upload_');
     return new Promise((resolve) => {
       let dispatchState = 'not_sent';
       const timer = setTimeout(() => {
         conn.pending.delete(req.call_id);
+        if (grantWatch) this.grantEvents.watches.delete(grantWatch.id);
         if (mutation && dispatchState !== 'not_sent') markFeedbackUncertain(conn);
         resolve({ error: 'device_timeout', dispatch_state: dispatchState });
       }, this.cfg.callTimeoutMs);
       const receive = (v) => {
         clearTimeout(timer);
         conn.pending.delete(req.call_id);
+        this.grantEvents.result(grantWatch, v.result);
         const snapshot = conn.capabilities.includes('focus_tail_feedback_v1') && messageType === 'action.request' && !v.lost
           ? focusTailFeedbackSnapshot(v.result) : null;
         if (snapshot) {

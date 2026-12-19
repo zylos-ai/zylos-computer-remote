@@ -195,7 +195,13 @@ export function createDeviceLane({ cfg, store, codes, limiter, hub, log, enrollm
           conn.pause = safePause(m.pause);
           if (typeof m.state === 'string') conn.state = m.state;
           if (m.permissions && typeof m.permissions === 'object') conn.permissions = m.permissions;
-          if (m.authorization && typeof m.authorization === 'object') conn.authorization = safeAuthorization(m.authorization);
+          if (m.authorization && typeof m.authorization === 'object') {
+            const next = safeAuthorization(m.authorization);
+            // Ignore stale authorization revisions within this connection.
+            if (!Number.isSafeInteger(conn.authorization.revision)
+              || Number.isSafeInteger(next.revision) && next.revision >= conn.authorization.revision) conn.authorization = next;
+          }
+          hub.grantEvents.prune();
           break;
         case 'exec.result':
           hub.deliver(conn, m, 'exec.result');
@@ -213,6 +219,7 @@ export function createDeviceLane({ cfg, store, codes, limiter, hub, log, enrollm
           if (!hub.deliver(conn, m)) diagnostic(log, 'unmatched_action_result', { device_id: safeId(conn.deviceId), call_id: safeId(m.call_id) });
           break;
         case 'session.event':
+          if (m.event === 'app_authorization_outcome') { hub.grantEvents.event(conn, m); break; }
           diagnostic(log, 'session_event', { device_id: safeId(conn.deviceId), session_id: safeId(m.session_id),
             session_event: ['kill_switch', 'user_takeover', 'permission_lost', 'input_monitor_unavailable', 'foreground_yield'].includes(m.event) ? m.event : 'unknown',
             call_id: safeId(m.call_id), pending_call_ids: hub.pendingCallIds(conn.deviceId, m.session_id),
@@ -255,7 +262,7 @@ export function createDeviceLane({ cfg, store, codes, limiter, hub, log, enrollm
         ...(d.pairing_source === 'manual' && cfg.manualAgentName ? { agent_name: cfg.manualAgentName } : {}),
         heartbeat_s: Math.max(1, Math.round(cfg.heartbeatMs / 1000)),
         policy: { max_batch: cfg.maxBatch, call_timeout_s: Math.round(cfg.callTimeoutMs / 1000) },
-        capabilities: { command_exec_v1: true, command_exec_stdin_v1: true, screenshot_v1: { max_bytes: 12 << 20 }, transfer_v1: false, file_transfer_v1: { max_file_bytes: 100 * 1024 * 1024, chunk_bytes: 64 * 1024 } },
+        capabilities: { command_exec_v1: true, command_exec_stdin_v1: true, app_authorization_events_v1: hub.grantEvents.notifier.available === true, screenshot_v1: { max_bytes: 12 << 20 }, transfer_v1: false, file_transfer_v1: { max_file_bytes: 100 * 1024 * 1024, chunk_bytes: 64 * 1024 } },
       })) return;
       hub.register(conn);
       diagnostic(log, 'device_online', { device_id: safeId(d.device_id), client_version: safeVersion(conn.clientVersion), client_build: conn.clientBuild });

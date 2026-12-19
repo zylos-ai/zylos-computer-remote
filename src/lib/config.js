@@ -1,5 +1,5 @@
-// Runtime configuration. Everything is environment-driven (no install-time
-// config.json): the ports, data dir and protocol timings are deployment facts,
+// Runtime configuration. The ports, data dir and protocol timings are
+// environment-driven deployment facts,
 // and tests override them per run.
 //
 // Two listeners, both bound to 127.0.0.1:
@@ -11,6 +11,7 @@
 // 3803 (the originally suggested port) is already taken on this host by
 // browser-remote's agent lane, so the defaults start at 3804.
 
+import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 
@@ -26,13 +27,26 @@ export function dataDir() {
   return process.env.COMPUTER_REMOTE_DATA_DIR || path.join(os.homedir(), 'zylos/components/computer-remote');
 }
 
+function manualAgentName(dir) {
+  let name = process.env.COMPUTER_REMOTE_AGENT_NAME;
+  if (name === undefined) {
+    try {
+      name = fs.readFileSync(path.join(dir, 'manual-agent-name'), 'utf8');
+    } catch (error) {
+      if (error.code !== 'ENOENT') throw error;
+    }
+  }
+  return name?.trim().slice(0, 120) || null;
+}
+
 export function loadConfig() {
+  const dir = dataDir();
   return {
     host: '127.0.0.1',
     devicePort: int('COMPUTER_REMOTE_DEVICE_PORT', 3804),
     agentPort: int('COMPUTER_REMOTE_AGENT_PORT', 3805),
-    dataDir: dataDir(),
-    manualAgentName: process.env.COMPUTER_REMOTE_AGENT_NAME?.trim().slice(0, 120) || null,
+    dataDir: dir,
+    manualAgentName: manualAgentName(dir),
     heartbeatMs: int('COMPUTER_REMOTE_HEARTBEAT_MS', 20_000),
     offlineAfterMs: int('COMPUTER_REMOTE_OFFLINE_AFTER_MS', 60_000),
     authTimeoutMs: int('COMPUTER_REMOTE_AUTH_TIMEOUT_MS', 15_000),

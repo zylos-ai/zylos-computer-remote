@@ -693,3 +693,15 @@ A matched Cmd+V receipt and clipboard restoration do not prove the app consumed
 the text. Observe and verify complete contents independently before marking effect
 feedback. Existing failed/uncertain WeChat resources remain blocked until concrete
 recovery; adding this route does not clear their history.
+
+### Optional application authorization outcome notifications
+
+`node $C authorization-events` reports notification availability and bounded
+recent outcomes from the gateway. A notification describes the user's app
+grant outcome and carries no execution authority. Check whether the original
+task remains active, freshly query controls and authorization, bind and observe
+the target again before planning the next action. Preserve existing pause,
+stop and uncertainty barriers. Never replay the original mutation on receipt.
+
+The gateway only enables this option for an explicitly configured single
+origin runtime. See README for the two opt-in server settings.

@@ -5,6 +5,7 @@
  *
  *   computer.js pair-code [--name NAME]          one-shot pairing code (10 min)
  *   computer.js devices                          paired Macs, online / last seen
+ *   computer.js authorization-events             notification availability and bounded recent outcomes
  *   computer.js health                           gateway liveness only; no screenshot/input
  *   computer.js exec '<json>' --device ID      start/status/cancel/input for an authorized client command; never retries
  *   computer.js diagnostics [--device ID]        cached read-only updater diagnostics; no update check
@@ -267,6 +268,7 @@ const COMMANDS = {
     const { device, params } = actParams(o._[1], o); // validate before any network call
     return execute(device, 'computer.batch', params);
   },
+  'authorization-events': async () => call('GET', '/v1/authorization-events'),
   capabilities: async (o) => execute(o.device, 'computer.capabilities', {}),
   apps: async (o) => execute(o.device, 'computer.list_apps', {}),
   resume: async (o) => {

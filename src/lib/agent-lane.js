@@ -547,6 +547,7 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
     let p;
     try { p = new URL(req.url, 'http://x').pathname; } catch { p = ''; }
     try {
+      if (req.method === 'GET' && p === '/v1/authorization-events') return sendJSON(res, 200, hub.grantEvents.snapshot());
       if (req.method === 'GET' && p === '/v1/health') return sendJSON(res, 200, { ok: true });
       if (req.method === 'GET' && p === '/v1/diagnostics') return sendJSON(res, 200,
         await updaterDiagnostics(validateDiagnosticsQuery(new URL(req.url, 'http://x').searchParams)));
