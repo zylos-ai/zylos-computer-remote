@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import { CAPTURE_ONLY_CAPABILITY as capability } from '../src/lib/window-actions.js';
+import { CaptureOnlyScope } from '../src/lib/capture-only.js';
 import { interpretExecute } from '../src/lib/actions.js';
 import { startService, cli, SimDevice, SIM_PNG, postJSON } from './helpers.js';
 const bind={type:'get_window',bundle_id:'org.openmax.fixture',pid:123,window_id:456,capture_only:true};
@@ -60,4 +61,18 @@ test('public API/CLI reject old clients, validate inherited capture-only reads a
     device.respond=req=>{device.send('session.event',{event:'kill_switch',session_id:req.session_id});return bound();};
     const late=await api([bind]);assert.equal(late.json.body.error.code,'bad_request');assert.equal(late.json.body.window_handle,undefined,'ended-session reply cannot restore capture-only handle scope');
   }finally{device.close();await svc.stop();}
+});
+
+test('capture-only tracking evicts old handles without requiring a new session', () => {
+  const scope = new CaptureOnlyScope({ limit: 2 });
+  const connection = {};
+  const session = 'same-session';
+  for (const handle of ['first', 'second', 'third']) {
+    const actions = scope.prepare(connection, session, [bind]);
+    const result = bound();
+    result.window_handle.handle = handle;
+    scope.accept(connection, session, actions, result, scope.state(connection, session));
+  }
+  assert.deepEqual([...scope.state(connection, session).handles], ['second', 'third']);
+  assert.throws(() => scope.prepare(connection, session, [{ type: 'act_window', handle: 'third' }]), { code: 'unsupported_action' });
 });

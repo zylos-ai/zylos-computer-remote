@@ -52,8 +52,6 @@ export class CaptureOnlyScope {
     return actions.map(action => {
       if (action.type === 'act_window' && state?.handles.has(action.handle))
         throw Object.assign(new Error('Capture-only handles cannot accept input'), { code: 'unsupported_action', status: 400 });
-      if (action.type === 'get_window' && action.capture_only === true && state?.handles.size >= this.limit)
-        throw Object.assign(new Error('Capture-only handle scope is full; begin a new session'), { code: 'bad_request', status: 400 });
       if (action.type === 'observe_window' && state?.handles.has(action.handle)) {
         if (action.ax_read_only === true || action.keyboard_diagnostics === true)
           throw Object.assign(new Error('Capture-only handles cannot collect AX or keyboard diagnostics'), { code: 'bad_request', status: 400 });
@@ -73,8 +71,8 @@ export class CaptureOnlyScope {
     if (result.window_handle?.capture_only === true) handles.push(result.window_handle.handle);
     if (result.observation?.capture_only === true && observe) handles.push(observe.handle);
     if (handles.some(h => !token(h))) bad();
-    if (state.handles.size + handles.filter(h => !state.handles.has(h)).length > this.limit) bad();
     for (const h of handles) state.handles.add(h);
+    while (state.handles.size > this.limit) state.handles.delete(state.handles.values().next().value);
     return result;
   }
 }

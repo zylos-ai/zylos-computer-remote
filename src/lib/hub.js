@@ -191,7 +191,7 @@ export class Hub extends EventEmitter {
       const missing = [...required].filter(capability => !conn.capabilities.includes(capability));
       if (missing.length) return Promise.resolve({ error: 'capability_unavailable', missing_capabilities: missing, dispatch_state: 'not_sent' });
     }
-    const grantWatch = messageType === 'action.request' ? this.grantEvents.begin(conn, req) : null;
+    const grantWatch = messageType === 'action.request' && this.grantEvents.notifier.available ? this.grantEvents.begin(conn, req) : null;
     const mutation = messageType === 'action.request' && (req.actions || []).some(a => !FEEDBACK_READS.has(a?.type))
       || messageType === 'file.request' && req.op?.startsWith('upload_');
     return new Promise((resolve) => {
@@ -205,7 +205,7 @@ export class Hub extends EventEmitter {
       const receive = (v) => {
         clearTimeout(timer);
         conn.pending.delete(req.call_id);
-        this.grantEvents.result(grantWatch, v.result);
+        if (grantWatch) this.grantEvents.result(grantWatch, v.result);
         const snapshot = conn.capabilities.includes('focus_tail_feedback_v1') && messageType === 'action.request' && !v.lost
           ? focusTailFeedbackSnapshot(v.result) : null;
         if (snapshot) {

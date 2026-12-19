@@ -201,7 +201,7 @@ export function createDeviceLane({ cfg, store, codes, limiter, hub, log, enrollm
             if (!Number.isSafeInteger(conn.authorization.revision)
               || Number.isSafeInteger(next.revision) && next.revision >= conn.authorization.revision) conn.authorization = next;
           }
-          hub.grantEvents.prune();
+          if (hub.grantEvents.notifier.available) hub.grantEvents.prune();
           break;
         case 'exec.result':
           hub.deliver(conn, m, 'exec.result');
