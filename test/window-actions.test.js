@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import { normalizeWindowAction, requiredWindowCapabilities } from '../src/lib/window-actions.js';
 import { runWindowTask } from '../src/lib/window-task.js';
 import { normalizeAction, interpretExecute } from '../src/lib/actions.js';
+import { CaptureOnlyScope } from '../src/lib/capture-only.js';
 import { validateActions } from '../src/lib/agent-lane.js';
 
 test('window operations require exact bounded schema across ingress and normalization', () => {
@@ -127,11 +128,25 @@ test('window contract preserves supported mouse buttons and matches native key b
   assert.deepEqual(requiredWindowCapabilities([{ type: 'get_app', bundle_id: 'example.app' }]), ['app_window_handles_v1']);
 });
 
-test('shared capture-only contract stays unavailable until the gateway supports its result guards', () => {
+test('local capture-only contract accepts diagnostic requests and prevents input on bound handles', () => {
   for (const action of [{ type: 'get_window', bundle_id: 'fixture.app' }, { type: 'observe_window', handle: 'bound' }]) {
     const request = { ...action, capture_only: true };
     assert.ok(requiredWindowCapabilities([request]).includes('exact_window_capture_only_v1'));
-    assert.throws(() => normalizeAction(request), /capture_only/);
-    assert.match(validateActions([request], 10), /capture_only/);
+    assert.deepEqual(normalizeAction(request), request);
+    assert.equal(validateActions([request], 10), '');
   }
+  const scope = new CaptureOnlyScope();
+  const connection = {};
+  const session = 'session';
+  const bind = { type: 'get_window', bundle_id: 'fixture.app', capture_only: true };
+  const state = scope.state(connection, session);
+  assert.throws(() => scope.accept(connection, session, [bind], { status: 'ok', window_handle: { handle: 'bound' } }, state), /Malformed capture-only/);
+  const result = {
+    status: 'ok',
+    window_handle: { handle: 'bound', capture_only: true, input_authority: false, diagnostic_only: true },
+    task_continuation: { current_resource_mutation_allowed: false, automatic_replay_allowed: false, foreground_escalation: 'forbidden' },
+  };
+  assert.equal(scope.accept(connection, session, [bind], result, state), result);
+  assert.throws(() => scope.prepare(connection, session, [{ type: 'act_window', handle: 'bound' }]), /cannot accept input/);
+  assert.deepEqual(scope.prepare(connection, session, [{ type: 'observe_window', handle: 'bound' }]), [{ type: 'observe_window', handle: 'bound', capture_only: true }]);
 });

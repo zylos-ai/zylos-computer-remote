@@ -3,9 +3,9 @@ import { keyboardDiagnosticFailure } from './keyboard-diagnostics-result.js';
 const object = v => v !== null && typeof v === 'object' && !Array.isArray(v);
 const token = v => typeof v === 'string' && v.length > 0 && v.length <= 256;
 const bad = () => { throw Object.assign(new Error('Malformed strict AX observation'), { code: 'bad_request', status: 400 }); };
-const marked = v => object(v) && (Object.hasOwn(v, 'ax_read_only') || Object.hasOwn(v, 'diagnostic_only'));
+const marked = v => object(v) && (Object.hasOwn(v, 'ax_read_only') || v.capture_only !== true && Object.hasOwn(v, 'diagnostic_only'));
 function strictFlags(value) {
-  if (!object(value) || value.ax_read_only !== true || value.diagnostic_only !== true || value.input_authority !== false) bad();
+  if (!object(value) || value.ax_read_only !== true || value.diagnostic_only !== true || value.input_authority !== false || Object.hasOwn(value, 'capture_only')) bad();
 }
 
 function strictNativeAck(value) {
@@ -78,6 +78,8 @@ export class StrictAxObservationScope {
         throw Object.assign(new Error('Strict AX diagnostic handles cannot accept input'), { code: 'unsupported_action', status: 400 });
       if (action.type === 'get_window' && action.ax_read_only === true && state?.handles.size >= this.limit)
         throw Object.assign(new Error('Strict AX diagnostic handle scope is full; begin a new session'), { code: 'bad_request', status: 400 });
+      if (action.type === 'observe_window' && state?.handles.has(action.handle) && action.capture_only === true)
+        throw Object.assign(new Error('Strict AX handles cannot change to capture-only mode'), { code: 'bad_request', status: 400 });
       return action.type === 'observe_window' && state?.handles.has(action.handle) ? { ...action, ax_read_only: true } : action;
     });
   }

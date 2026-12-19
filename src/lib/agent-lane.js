@@ -13,6 +13,7 @@ import { AX_PAGE_ACTIONS, isAxPageAction, validateAxPageRequest, requiredSemanti
 //   POST /v1/unpair    {device}         forget a device and close its socket (4001)
 
 import http from 'node:http';
+import { CaptureOnlyScope, captureOnlyFailure } from './capture-only.js';
 import { StrictAxObservationScope, strictAxObservationFailure } from './strict-ax-observation.js';
 import { sanitizeKeyboardDiagnosticResult, keyboardDiagnosticFailure } from './keyboard-diagnostics-result.js';
 import {sanitizeForegroundOwnerResult,foregroundOwnerFailure} from './foreground-owner-result.js';
@@ -71,7 +72,7 @@ export function validateActions(actions, maxBatch, targetApp = null) {
   for (const [i, a] of actions.entries()) {
     if (!a || typeof a !== 'object' || Array.isArray(a)) return `actions[${i}] must be an object`;
     try { rejectUnboundScrollPosition(a); } catch (error) { return `actions[${i}]: ${error.message}`; }
-    if (Object.hasOwn(a, 'capture_only')) return `actions[${i}].capture_only is not supported by this gateway`;
+    if (Object.hasOwn(a, 'capture_only') && !['get_window', 'observe_window'].includes(a.type)) return `actions[${i}].capture_only is only supported by get_window and observe_window`;
     if (Object.hasOwn(a, 'ax_read_only') && !['get_window', 'observe_window'].includes(a.type)) return `actions[${i}].ax_read_only is only supported by get_window and observe_window`;
     if (!ACTION_TYPES.has(a.type)) return `actions[${i}].type ${JSON.stringify(a.type)} is not supported`;
     if (Object.hasOwn(a, 'scroll_unit')) return `actions[${i}] scroll_unit is supported only on a bound act_window scroll action`;
@@ -305,6 +306,7 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
   const updaterDiagnostics = createUpdaterDiagnostics({ resolveDevice, hub });
   const feedbackProvenance = createFeedbackProvenance();
   const strictAxScope = new StrictAxObservationScope();
+  const captureOnlyScope = new CaptureOnlyScope();
 
   async function executeInner(body) {
     const d = resolveDevice(body.device);
@@ -379,7 +381,10 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
       || p.required_capabilities.length > 64 || p.required_capabilities.some(c => typeof c !== 'string' || !/^[a-z][a-z0-9_]{0,127}$/.test(c)))) {
       return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_actions', message: 'required_capabilities must be bounded capability names' } };
     }
-    try { actions = strictAxScope.prepare(conn, hub.sessions.get(d.device_id)?.id, actions); }
+    try {
+      actions = strictAxScope.prepare(conn, hub.sessions.get(d.device_id)?.id, actions);
+      actions = captureOnlyScope.prepare(conn, hub.sessions.get(d.device_id)?.id, actions);
+    }
     catch (error) { return {device_id:d.device_id,status_code:400,body:{status:'error',executed:0,
       error:{code:error.code || 'bad_request',message:error.message},delivery_state:'not_sent',automatic_replay_allowed:false,
       task_continuation:{current_resource_mutation_allowed:false,automatic_replay_allowed:false,foreground_escalation:'forbidden'}}}; }
@@ -392,6 +397,7 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
     if (s.rateLimited) return { device_id: d.device_id, status_code: 429, body: { error: 'rate_limited' } };
 
     const strictState = strictAxScope.state(conn, s.id);
+    const captureState = captureOnlyScope.state(conn, s.id);
     const callId = crypto.randomUUID();
     const req = {
       call_id: callId,
@@ -434,6 +440,12 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
       return { device_id: d.device_id, status_code: code, body: { call_id: callId, session_id: s.id, error: r.error, ...(r.message ? { message: r.message } : {}), gateway_timing_ms: gatewayTiming(), ...transportFailureEvidence(r) } };
     }
     let responseInvalid = false;
+    try {
+      const captureResponse = r.result?.window_handle?.capture_only === true || r.result?.observation?.capture_only === true;
+      if ((actions.some(a => a.capture_only === true) || captureResponse)
+        && (hub.live(d.device_id) !== conn || hub.sessions.get(d.device_id)?.id !== s.id)) throw new Error('Capture-only scope changed');
+      r.result = captureOnlyScope.accept(conn, s.id, actions, r.result, captureState);
+    } catch { r.result = captureOnlyFailure(r.result); responseInvalid = true; }
     try {
       const strictResponse = r.result?.window_handle?.ax_read_only === true || r.result?.observation?.ax_read_only === true;
       if ((actions.some(a => a.ax_read_only === true) || strictResponse)
