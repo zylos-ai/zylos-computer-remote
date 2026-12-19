@@ -271,6 +271,13 @@ test('not_sent with unresolved cleanup/restoration is not retryable; clean not_s
     device.respond = () => ({ status: 'error', executed: 0, error: { code: 'foreground_resource_busy' },
       action_results: [{ type: 'click', execution: { delivery_state: 'not_sent' }, transaction: { restoration: { pending: true } } }] });
     assert.equal((await act()).json.retryable, undefined);
+    for (const code of ['focus_handoff_pending', 'background_cleanup_pending']) {
+      device.respond = () => ({ status: 'error', executed: 0, error: { code },
+        execution: { delivery_state: 'not_sent', cleanup: { attempted: true, completed: false } } });
+      const pending = await act();
+      assert.equal(pending.json.error.code, code);
+      assert.equal(pending.json.retryable, undefined);
+    }
     device.respond = reply({ cleanup: { attempted: false, completed: true } });
     assert.equal((await act()).json.retryable, true);
   } finally { device.close(); await svc.stop(); }

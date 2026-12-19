@@ -55,7 +55,7 @@ test('diagnostic allowlists reject payloads and log injection', () => {
 
 test('diagnostics preserve known desktop failure codes without storing messages', () => {
   const codes = ['app_not_found', 'ax_windows_unavailable', 'batch_too_large', 'file_access_denied',
-    'pointer_feedback_unavailable', 'postcondition_failed'];
+    'pointer_feedback_unavailable', 'postcondition_failed', 'focus_handoff_pending', 'background_cleanup_pending'];
   for (const code of codes) {
     const result = resultDiagnostic({ status: 'error', error: { code, message: 'private window or path' } });
     assert.equal(result.error_code, code);
