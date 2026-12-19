@@ -149,3 +149,21 @@ can still gracefully restart the helper and revoke restoration tails. A timeout
 therefore proves neither helper continuity nor native cleanup. Keep earlier
 resource barriers in place and verify the helper/control scope before comparing
 subsequent samples; this option does not change cancellation isolation.
+
+## Capture-only window observations
+
+A device advertising `exact_window_capture_only_v1` can bind and observe an
+exact window through its pixel-only capture path. Use `get_window` with
+`capture_only:true` and observe the returned handle with `observe_window`.
+The binding retains capture-only mode when the later request omits the flag.
+
+This mode has no AX tree, keyboard diagnostics or input authority. Results
+acknowledge `capture_only:true`, `diagnostic_only:true` and
+`input_authority:false`. Observations carry `observation_id:null` and
+`visual_actionable:false`. The gateway checks these fields before publishing
+results or saving a raster. It refuses `act_window` on a known capture-only
+handle and refuses conversion between strict AX and capture-only handles.
+Normal interaction requires a separate binding and fresh authorization. The
+gateway tracks up to 128 capture-only handles per connection/session and
+evicts the oldest when the scope fills. Desktop independently validates every
+handle and rejects expired bindings.

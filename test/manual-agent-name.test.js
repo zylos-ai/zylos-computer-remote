@@ -33,3 +33,30 @@ for (const [mode, value, expected] of [
     assert.equal(devices.json.devices[0].name, 'Device label fallback');
   });
 }
+
+test('manual Agent name file is a persistent fallback and environment has priority', async t => {
+  const { loadConfig } = await import('../src/lib/config.js');
+  const { tmpdir } = await import('node:os');
+  const { join } = await import('node:path');
+  const dir = fs.mkdtempSync(join(tmpdir(), 'cr-name-'));
+  const saved = Object.fromEntries(['COMPUTER_REMOTE_DATA_DIR', 'COMPUTER_REMOTE_AGENT_NAME'].map(k => [k, process.env[k]]));
+  t.after(() => {
+    for (const [key, value] of Object.entries(saved)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    fs.rmSync(dir, { recursive: true, force: true });
+  });
+  process.env.COMPUTER_REMOTE_DATA_DIR = dir;
+  delete process.env.COMPUTER_REMOTE_AGENT_NAME;
+  assert.equal(loadConfig().manualAgentName, null);
+  fs.mkdirSync(join(dir, 'manual-agent-name'));
+  assert.equal(loadConfig().manualAgentName, null);
+  fs.rmdirSync(join(dir, 'manual-agent-name'));
+  fs.writeFileSync(join(dir, 'manual-agent-name'), ' Persistent Agent \n');
+  assert.equal(loadConfig().manualAgentName, 'Persistent Agent');
+  process.env.COMPUTER_REMOTE_AGENT_NAME = 'Environment Agent';
+  assert.equal(loadConfig().manualAgentName, 'Environment Agent');
+  process.env.COMPUTER_REMOTE_AGENT_NAME = '';
+  assert.equal(loadConfig().manualAgentName, null);
+});

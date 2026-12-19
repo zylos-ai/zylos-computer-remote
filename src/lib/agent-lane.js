@@ -13,6 +13,9 @@ import { AX_PAGE_ACTIONS, isAxPageAction, validateAxPageRequest, requiredSemanti
 //   POST /v1/unpair    {device}         forget a device and close its socket (4001)
 
 import http from 'node:http';
+import { CaptureOnlyScope, captureOnlyFailure } from './capture-only.js';
+import { accountDeviceView } from './account-session.js';
+import { createExecRequests } from './command-exec.js';
 import { StrictAxObservationScope, strictAxObservationFailure } from './strict-ax-observation.js';
 import { sanitizeKeyboardDiagnosticResult, keyboardDiagnosticFailure } from './keyboard-diagnostics-result.js';
 import {sanitizeForegroundOwnerResult,foregroundOwnerFailure} from './foreground-owner-result.js';
@@ -71,7 +74,7 @@ export function validateActions(actions, maxBatch, targetApp = null) {
   for (const [i, a] of actions.entries()) {
     if (!a || typeof a !== 'object' || Array.isArray(a)) return `actions[${i}] must be an object`;
     try { rejectUnboundScrollPosition(a); } catch (error) { return `actions[${i}]: ${error.message}`; }
-    if (Object.hasOwn(a, 'capture_only')) return `actions[${i}].capture_only is not supported by this gateway`;
+    if (Object.hasOwn(a, 'capture_only') && !['get_window', 'observe_window'].includes(a.type)) return `actions[${i}].capture_only is only supported by get_window and observe_window`;
     if (Object.hasOwn(a, 'ax_read_only') && !['get_window', 'observe_window'].includes(a.type)) return `actions[${i}].ax_read_only is only supported by get_window and observe_window`;
     if (!ACTION_TYPES.has(a.type)) return `actions[${i}].type ${JSON.stringify(a.type)} is not supported`;
     if (Object.hasOwn(a, 'scroll_unit')) return `actions[${i}] scroll_unit is supported only on a bound act_window scroll action`;
@@ -143,7 +146,7 @@ export function validateActions(actions, maxBatch, targetApp = null) {
 export const MAC_PRECONDITION_CODES = new Set(['stale_ref', 'stale_target', 'stale_handle', 'stale_observation',
   'ambiguous_target', 'capture_geometry_mismatch', 'element_not_found', 'window_not_found', 'busy', 'foreground_resource_busy',
   // Desktop: input was explicitly not sent because the target could not be proven.
-  'foreground_target_changed', 'target_identity_required']);
+  'foreground_target_changed', 'target_identity_required', 'session_not_on_console', 'console_session_unknown']);
 // Owner pause / emergency stop (Desktop status 'paused', codes paused|emergency_stop|cancelled):
 // a user control decision, not a Mac execution failure.
 export const USER_CONTROL_CODES = new Set(['paused', 'emergency_stop']);
@@ -211,7 +214,8 @@ function cleanupUnresolved(r) {
 // Retryable only when nothing could have been delivered, cleanup/restoration
 // is resolved and Desktop did not forbid retrying. Never trusts an upstream flag.
 export function preconditionRetryable(out) {
-  if (out?.executed !== 0 || out.retry_input === false || out.error?.code === 'delivery_uncertain') return false;
+  if (out?.executed !== 0 || out.retry_input === false || out.task_continuation?.task_continuation_allowed === false
+    || ['delivery_uncertain', 'session_not_on_console', 'console_session_unknown'].includes(out.error?.code)) return false;
   const notSent = v => v === undefined || v === null || v === 'not_sent';
   if (!notSent(out.execution?.delivery_state) || cleanupUnresolved(out)) return false;
   return !(Array.isArray(out.action_results) && out.action_results.some(r => r?.retry_input === false
@@ -277,6 +281,7 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
     return {
       device_id: d.device_id,
       name: d.name,
+      ...accountDeviceView(d, c, now()),
       online: !!c,
       ...(c ? { pause: c.pause || {}, capabilities: [...c.capabilities], ...(c.clientBuild ? { client_build: c.clientBuild } : {}) } : {}),
       ...(c ? { state: c.state, permissions: c.permissions, authorization: c.authorization, displays: c.displays, connected_at: new Date(c.connectedAt).toISOString() } : {}),
@@ -301,10 +306,12 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
     throw Object.assign(new Error(`several Macs are paired (${all.map((d) => `${d.name}=${d.device_id}`).join(', ')}) - pass --device <id>`), { status: 409, code: 'needs_selection' });
   }
 
+  const commands = createExecRequests({ resolveDevice, hub, now });
   const files = createFileRequests({ resolveDevice, hub, now });
   const updaterDiagnostics = createUpdaterDiagnostics({ resolveDevice, hub });
   const feedbackProvenance = createFeedbackProvenance();
   const strictAxScope = new StrictAxObservationScope();
+  const captureOnlyScope = new CaptureOnlyScope();
 
   async function executeInner(body) {
     const d = resolveDevice(body.device);
@@ -379,7 +386,10 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
       || p.required_capabilities.length > 64 || p.required_capabilities.some(c => typeof c !== 'string' || !/^[a-z][a-z0-9_]{0,127}$/.test(c)))) {
       return { device_id: d.device_id, status_code: 400, body: { error: 'invalid_actions', message: 'required_capabilities must be bounded capability names' } };
     }
-    try { actions = strictAxScope.prepare(conn, hub.sessions.get(d.device_id)?.id, actions); }
+    try {
+      actions = strictAxScope.prepare(conn, hub.sessions.get(d.device_id)?.id, actions);
+      actions = captureOnlyScope.prepare(conn, hub.sessions.get(d.device_id)?.id, actions);
+    }
     catch (error) { return {device_id:d.device_id,status_code:400,body:{status:'error',executed:0,
       error:{code:error.code || 'bad_request',message:error.message},delivery_state:'not_sent',automatic_replay_allowed:false,
       task_continuation:{current_resource_mutation_allowed:false,automatic_replay_allowed:false,foreground_escalation:'forbidden'}}}; }
@@ -392,6 +402,7 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
     if (s.rateLimited) return { device_id: d.device_id, status_code: 429, body: { error: 'rate_limited' } };
 
     const strictState = strictAxScope.state(conn, s.id);
+    const captureState = captureOnlyScope.state(conn, s.id);
     const callId = crypto.randomUUID();
     const req = {
       call_id: callId,
@@ -434,6 +445,12 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
       return { device_id: d.device_id, status_code: code, body: { call_id: callId, session_id: s.id, error: r.error, ...(r.message ? { message: r.message } : {}), gateway_timing_ms: gatewayTiming(), ...transportFailureEvidence(r) } };
     }
     let responseInvalid = false;
+    try {
+      const captureResponse = r.result?.window_handle?.capture_only === true || r.result?.observation?.capture_only === true;
+      if ((actions.some(a => a.capture_only === true) || captureResponse)
+        && (hub.live(d.device_id) !== conn || hub.sessions.get(d.device_id)?.id !== s.id)) throw new Error('Capture-only scope changed');
+      r.result = captureOnlyScope.accept(conn, s.id, actions, r.result, captureState);
+    } catch { r.result = captureOnlyFailure(r.result); responseInvalid = true; }
     try {
       const strictResponse = r.result?.window_handle?.ax_read_only === true || r.result?.observation?.ax_read_only === true;
       if ((actions.some(a => a.ax_read_only === true) || strictResponse)
@@ -531,6 +548,7 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
     let p;
     try { p = new URL(req.url, 'http://x').pathname; } catch { p = ''; }
     try {
+      if (req.method === 'GET' && p === '/v1/authorization-events') return sendJSON(res, 200, hub.grantEvents.snapshot());
       if (req.method === 'GET' && p === '/v1/health') return sendJSON(res, 200, { ok: true });
       if (req.method === 'GET' && p === '/v1/diagnostics') return sendJSON(res, 200,
         await updaterDiagnostics(validateDiagnosticsQuery(new URL(req.url, 'http://x').searchParams)));
@@ -615,6 +633,7 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
         log.info(`pair-code: issued (expires ${c.expires_at})`);
         return sendJSON(res, 200, { ...c, ttl_s: Math.round(cfg.pairingTtlMs / 1000) });
       }
+      if (req.method === 'POST' && p === '/v1/exec') return sendJSON(res, 200, await commands(await readJSON(req, 512 * 1024)));
       if (req.method === 'POST' && p === '/v1/files') return sendJSON(res, 200, await fileRequest(await readJSON(req, 96 * 1024)));
       if (req.method === 'POST' && p === '/v1/execute') return sendJSON(res, 200, await execute(await readJSON(req, MAX_BODY)));
       if (req.method === 'POST' && p === '/v1/unpair') {

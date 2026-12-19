@@ -1,4 +1,5 @@
 import { AX_PAGE_ACTIONS, isAxPageAction, validateAxPageRequest, requiredSemanticActionCapabilities } from './semantic-action-contract.js';
+import { sanitizeCaptureOnlyResult } from './capture-only.js';
 import { sanitizeStrictAxObservationResult } from './strict-ax-observation.js';
 import { sanitizeKeyboardDiagnosticResult } from './keyboard-diagnostics-result.js';
 import {sanitizeForegroundOwnerResult} from './foreground-owner-result.js';
@@ -128,7 +129,7 @@ export function normalizeAction(a, i = 0) {
   rejectUnboundScrollPosition({ ...a, type: t });
   if (Object.hasOwn(a, 'scroll_unit')) throw bad('scroll_unit is supported only on a bound act_window scroll action');
   if (t !== 'act_window' && Object.hasOwn(a.action || {}, 'scroll_unit')) throw bad('scroll_unit is supported only on a bound act_window scroll action');
-  if (Object.hasOwn(a, 'capture_only')) throw bad('capture_only is not supported by this gateway');
+  if (Object.hasOwn(a, 'capture_only') && !['get_window', 'observe_window'].includes(t)) throw bad('capture_only is only supported by get_window and observe_window');
   if (Object.hasOwn(a, 'ax_read_only') && !['get_window', 'observe_window'].includes(t)) throw bad('ax_read_only is only supported by get_window and observe_window');
   if (Object.hasOwn(a, 'element')) {
     validateElementFields(a, i);
@@ -386,11 +387,12 @@ export function saveScreenshot(shot, callId) {
 }
 
 /** Turn the execute envelope {status_code, body} into the agent-facing result. */
-export function interpretExecute(data, { save = saveScreenshot, captureBackend, keyboardDiagnostics = false, foregroundOwner = false, strictAx = {} } = {}) {
+export function interpretExecute(data, { save = saveScreenshot, captureBackend, keyboardDiagnostics = false, foregroundOwner = false, strictAx = {}, captureOnly = {} } = {}) {
   const statusCode = Number(data?.status_code) || 0;
   let body = data?.body;
   if (typeof body === 'string') { try { body = JSON.parse(body); } catch { body = { error: body }; } }
   body = body && typeof body === 'object' ? body : {};
+  body = sanitizeCaptureOnlyResult(body, captureOnly);
   body = sanitizeStrictAxObservationResult(body, strictAx);
   body = sanitizeKeyboardDiagnosticResult(body, keyboardDiagnostics);
   body = sanitizeForegroundOwnerResult(body, foregroundOwner);

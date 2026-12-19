@@ -8,6 +8,7 @@ import crypto from 'node:crypto';
 import { loadConfig } from './lib/config.js';
 import { DeviceStore, PairingCodes, FailLimiter, ensureDataDir } from './lib/store.js';
 import { Hub } from './lib/hub.js';
+import { createC4GrantNotifier } from './lib/app-authorization-events.js';
 import { createDeviceLane } from './lib/device-lane.js';
 import { createAgentLane } from './lib/agent-lane.js';
 import { OperationHistory } from './lib/history.js';
@@ -47,7 +48,10 @@ async function main() {
   const codes = new PairingCodes(cfg.pairingTtlMs);
   const limitOptions = { perKey: cfg.pairFailMaxPerIp, global: cfg.pairFailMaxGlobal, windowMs: cfg.pairFailWindowMs };
   const limiter = new FailLimiter(limitOptions);
-  const hub = new Hub(cfg, log);
+  const hub = new Hub(cfg, log, createC4GrantNotifier({
+    script: process.env.COMPUTER_REMOTE_C4_CONTROL_SCRIPT,
+    singleOrigin: process.env.COMPUTER_REMOTE_C4_SINGLE_ORIGIN === 'true',
+  }));
   const token = loadOrCreateToken(cfg.dataDir);
 
   const enrollment = new WorkspaceEnrollment(store, hub);

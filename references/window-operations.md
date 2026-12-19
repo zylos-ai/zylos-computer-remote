@@ -402,3 +402,17 @@ authority. Existing semantic-window/snapshot/capture timeouts may still trigger 
 graceful helper restart and tail revocation. Do not treat a timeout as continuity
 or cleanup proof, clear a resource barrier, or replay input. Verify helper/control
 scope before using a subsequent comparison; cancellation isolation is unchanged.
+
+
+## Capture-only window observations
+
+When the client advertises `exact_window_capture_only_v1`, use
+`get_window` with `capture_only:true` for an exact-window pixel-only binding.
+Use the returned handle with `observe_window`; the mode is inherited even
+when the flag is omitted. This mode provides a screen image without AX or
+keyboard diagnostics. The response reports `capture_only:true`,
+`diagnostic_only:true`, `input_authority:false`, and a null observation ID.
+`act_window` and conversion to strict AX mode are refused. Obtain a new normal
+binding and fresh observation for input. Gateway tracking retains 128
+capture-only handles per connection/session, evicting the oldest when full;
+Desktop remains authoritative for handle expiry.

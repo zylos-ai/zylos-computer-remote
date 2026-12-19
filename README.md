@@ -25,6 +25,15 @@ Pairing codes are in memory only (SHA-256), one-shot, 10 min TTL; bad codes
 are limited to 10 per client IP and 50 overall per 10 min.
 
 
+Account-aware clients report optional `macos_user`, `macos_uid`,
+`is_console_user`, `console_user`, `console_uid`, and
+`account_session_checked_at` on pair/auth/status. The agent's device list includes
+these nullable fields to distinguish multiple macOS login accounts on one Mac.
+Only static client identity is persisted; current console state expires after
+30 seconds and is always unknown offline. Missing legacy fields remain unknown.
+This metadata is not GUI permission or proof that the screen is unlocked.
+See `SKILL.md` for selection and session-switch guidance.
+
 ## Workspace device enrollment
 
 The authenticated loopback Agent lane issues a five-minute ticket with
@@ -143,3 +152,29 @@ Set `COMPUTER_REMOTE_AGENT_NAME` on the gateway to supply the Agent display
 name. New manual pairings receive the optional name in the pairing response
 and on authenticated reconnect. Workspace pairings and older registrations
 with unrecorded pairing sources omit this field.
+
+The environment setting has priority, including an explicitly empty value.
+For PM2-managed installations, the optional UTF-8 file `manual-agent-name`
+in the gateway data directory provides a restart- and upgrade-persistent
+fallback. The name is trimmed and bounded to 120 characters. A missing, unreadable
+or non-regular file leaves the optional name unset.
+
+### App authorization outcome notifications
+
+The authenticated Desktop client can send a correlated outcome after an app
+authorization prompt. A gateway dedicated to a single origin runtime can
+enable C4 notifications by configuring both `COMPUTER_REMOTE_C4_SINGLE_ORIGIN=true`
+and `COMPUTER_REMOTE_C4_CONTROL_SCRIPT` as the absolute path to its trusted
+readable, regular C4 control script. A missing or unreadable script disables
+notification capability. Deployments that serve multiple origin runtimes must leave
+this option disabled until routing can identify the original runtime.
+
+The feature is disabled by default. It negotiates support per connection,
+correlates outcomes to a matching grant request, expires pending watches,
+and cancels stale watches when the connection, session, control generation
+or authorization revision changes. The notification advises the agent to
+verify that the original task is active and obtain fresh observation. It
+cannot authorize or replay an action or clear a control barrier.
+
+Use `computer.js authorization-events` to inspect availability and bounded
+recent notification outcomes on the authenticated loopback agent lane.

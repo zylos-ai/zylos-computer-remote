@@ -1,3 +1,4 @@
+import { COMMAND_EXEC_CAPABILITY } from './command-exec.js';
 import { CLIENT_HISTORY_DETAIL } from './client-history-detail.js';
 import { CLIENT_HISTORY } from './history.js';
 import { requiredSemanticActionCapabilities } from './semantic-action-contract.js';
@@ -8,6 +9,7 @@ import { requiredSemanticActionCapabilities } from './semantic-action-contract.j
 // action.request / action.result.
 
 import crypto from 'node:crypto';
+import { GrantWatchRegistry } from './app-authorization-events.js';
 import { EventEmitter } from 'node:events';
 import { requiredWindowCapabilities } from './window-actions.js';
 import { diagnostic, safeId, requiredPolicyCapabilities } from './diagnostics.js';
@@ -96,10 +98,11 @@ export class DeviceConn {
 }
 
 export class Hub extends EventEmitter {
-  constructor(cfg, log) {
+  constructor(cfg, log, grantNotifier) {
     super();
     this.cfg = cfg;
     this.log = log;
+    this.grantEvents = new GrantWatchRegistry({ hub: this, notifier: grantNotifier });
     this.conns = new Map();    // device_id -> DeviceConn
     this.sessions = new Map(); // device_id -> {id, lastUsed, actions[]}
   }
@@ -175,6 +178,7 @@ export class Hub extends EventEmitter {
   dispatch(deviceId, req, messageType = 'action.request') {
     const conn = this.live(deviceId);
     if (!conn) return Promise.resolve({ error: 'device_offline', dispatch_state: 'not_sent' });
+    if (messageType === 'exec.request' && !conn.capabilities.includes(COMMAND_EXEC_CAPABILITY)) return Promise.resolve({ error: 'capability_unavailable', dispatch_state: 'not_sent' });
     if (messageType === 'history.request' && (!conn.capabilities.includes(CLIENT_HISTORY) ||
       req.history_id !== undefined && !conn.capabilities.includes(CLIENT_HISTORY_DETAIL))) {
       return Promise.resolve({ error: 'capability_unavailable', dispatch_state: 'not_sent' });
@@ -187,18 +191,21 @@ export class Hub extends EventEmitter {
       const missing = [...required].filter(capability => !conn.capabilities.includes(capability));
       if (missing.length) return Promise.resolve({ error: 'capability_unavailable', missing_capabilities: missing, dispatch_state: 'not_sent' });
     }
+    const grantWatch = messageType === 'action.request' && this.grantEvents.notifier.available ? this.grantEvents.begin(conn, req) : null;
     const mutation = messageType === 'action.request' && (req.actions || []).some(a => !FEEDBACK_READS.has(a?.type))
       || messageType === 'file.request' && req.op?.startsWith('upload_');
     return new Promise((resolve) => {
       let dispatchState = 'not_sent';
       const timer = setTimeout(() => {
         conn.pending.delete(req.call_id);
+        if (grantWatch) this.grantEvents.watches.delete(grantWatch.id);
         if (mutation && dispatchState !== 'not_sent') markFeedbackUncertain(conn);
         resolve({ error: 'device_timeout', dispatch_state: dispatchState });
       }, this.cfg.callTimeoutMs);
       const receive = (v) => {
         clearTimeout(timer);
         conn.pending.delete(req.call_id);
+        if (grantWatch) this.grantEvents.result(grantWatch, v.result);
         const snapshot = conn.capabilities.includes('focus_tail_feedback_v1') && messageType === 'action.request' && !v.lost
           ? focusTailFeedbackSnapshot(v.result) : null;
         if (snapshot) {
@@ -219,6 +226,7 @@ export class Hub extends EventEmitter {
         resolve(v.lost ? { error: 'device_offline', message: 'connection lost during call', dispatch_state: dispatchState } : { result: v.result });
       };
       receive.responseType = {
+        'exec.request': 'exec.result',
         'file.request': 'file.result',
         'diagnostics.request': 'diagnostics.result',
         'history.request': 'history.result',
@@ -238,6 +246,7 @@ export class Hub extends EventEmitter {
   }
 
   deliver(conn, result, responseType = 'action.result') {
+    if (this.live(conn.deviceId) !== conn) return false;
     const resolve = conn.pending.get(result.call_id);
     if (!resolve || resolve.responseType !== responseType) return false;
     resolve({ result });
