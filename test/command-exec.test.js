@@ -27,6 +27,11 @@ test('response sanitizer bounds output and strips paths, argv, raw errors and un
   const clean = safeExecution(raw,id);
   assert.deepEqual(safeExecution({execution_id:id,state:'outcome_unknown',output_available:false},id).stdout,'');
   assert.equal(safeExecution({...raw,output_available:false},id),null);
+  assert.equal(safeExecution({execution_id:id,state:'archived',history_compacted:true,output_available:false},id).history_compacted,true);
+  const retired = safeExecution({execution_id:id,state:'retired_previous_boot',stop_reason:'os_reboot',output_available:false,
+    cleanup:{previous_process_lifetime_ended:true,external_effects_unproven:true}},id);
+  assert.equal(retired.stop_reason,'os_reboot');
+  assert.equal(retired.cleanup.external_effects_unproven,true);
   assert.equal(clean.stdout,'你好'); assert.equal(JSON.stringify(clean).includes('secret'),false);
   for (const corrupt of [{execution_id:crypto.randomUUID()},{state:'mystery'},{stdout:'x'.repeat(1048577)},{stdout:'你'.repeat(200000),stderr:'你'.repeat(200000)},{pid:1.5},{signal:'secret'}]) assert.equal(safeExecution({...raw,...corrupt},id),null);
 });
@@ -91,4 +96,54 @@ test('stdin requests are bounded, independently capability-gated and responses n
   assert.equal((await run(body)).status_code,426);assert.equal(calls,0);
   conn.capabilities.push('command_exec_stdin_v1');const r=await run(body);assert.equal(r.status_code,200);assert.equal(r.body.execution.last_input.state,'written');assert.equal(JSON.stringify(r).includes('secret'),false);
   for(const last of [{input_id:'bad'},{bytes:16385},{state:'other'},{eof:'yes'}])assert.equal(safeExecution({...r.body.execution,last_input:{...r.body.execution.last_input,...last}},body.execution_id),null);
+});
+
+test('command scope and start budget are independent of GUI session rotation and polling', async () => {
+  let now = 0;
+  const conn = { capabilities: ['command_exec_v1'], pause, state: 'idle' };
+  const hub = new Hub({callTimeoutMs:1000, sessionIdleMs:100, actionsPerMinute:1}, {info(){}});
+  hub.live = () => conn;
+  const requests = [];
+  hub.dispatch = async (_, req) => {
+    requests.push(req);
+    return {result:{status:'ok',execution:execution(req.execution_id)}};
+  };
+  const run = createExecRequests({resolveDevice:()=>({device_id:'owned'}),hub,now:()=>now});
+  const body = start();
+  const gui = hub.session('owned',1,now);
+  assert.equal((await run(body)).status_code,200);
+  assert.equal(hub.sessions.get('owned').lastUsed,0);
+  now = 101;
+  const rotated = hub.session('owned',1,now);
+  assert.notEqual(rotated.id,gui.id);
+  now = 102;
+  assert.equal((await run({device:'owned',op:'status',execution_id:body.execution_id})).status_code,200);
+  assert.equal(hub.sessions.get('owned').lastUsed,101);
+  assert.equal(requests[0].session_id,requests[1].session_id);
+  assert.notEqual(requests[0].session_id,rotated.id);
+  assert.equal((await run(start())).body.error.code,'rate_limited');
+  assert.equal(hub.session('owned',1,now).rateLimited,true);
+  now = 60001;
+  assert.equal((await run(start())).status_code,200);
+});
+
+test('known pre-dispatch Desktop refusals preserve code and distinguish ambiguous results', async () => {
+  const conn = { capabilities: ['command_exec_v1'], pause, state: 'idle' };
+  let error;
+  const hub = { live:()=>conn, dispatch:async()=>({result:{status:'error',error:{code:error}}}) };
+  const run = createExecRequests({resolveDevice:()=>({device_id:'owned'}),hub});
+  for (const [code,status] of [['command_execution_disabled',403],['invalid_command_request',400],
+    ['duplicate_execution_id',409],['command_claim_capacity',429],['execution_not_found',409]]) {
+    error = code;
+    const result = await run(start());
+    assert.equal(result.status_code,status);
+    assert.equal(result.body.error.code,code);
+    assert.equal(result.body.dispatch_state,'not_sent');
+    assert.equal(result.body.automatic_replay_allowed,false);
+  }
+  for (const code of ['command_execution_failed','command_execution_revoked','unrecognized']) {
+    error = code;
+    const result = await run(start());
+    assert.equal(result.body.dispatch_state,'unknown');
+  }
 });

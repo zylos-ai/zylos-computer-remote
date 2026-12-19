@@ -12,8 +12,8 @@ test('real CLI HTTP WS desktop controller command runtime executes only own fixt
   { skip: !peerRoot ? 'Set COMPUTER_REMOTE_DESKTOP_PEER_ROOT to command-capable desktop checkout' : false }, async () => {
     const load = p => import(pathToFileURL(path.join(peerRoot,p)).href);
     const [{AppController},{pair,memoryStore}] = await Promise.all([load('src/core/controller.js'),load('src/core/identity.js')]);
-    const svc=await startService();let ctl;
-    class Helper extends EventEmitter {info={capabilities:[]}; request(){assert.fail('command used native helper');}}
+    const svc=await startService({COMPUTER_REMOTE_SESSION_IDLE_MS:'2000'});let ctl;
+    class Helper extends EventEmitter {info={capabilities:[]}; request(method){if(method==='apps')return {apps:[],inventory_complete:true,omitted_app_count:0};assert.fail('unexpected helper '+method);}}
     const until=async fn=>{for(let i=0;i<200;i++){const r=await fn();if(r)return r;await sleep(10);}assert.fail('command fixture did not settle');};
     try {
       const identity=await pair({server:svc.deviceURL,code:(await cli(svc,['pair-code'])).json.code,deviceName:'Owned command fixture',clientVersion:'test-command'});
@@ -25,9 +25,17 @@ test('real CLI HTTP WS desktop controller command runtime executes only own fixt
       const send=async req=>cli(svc,['exec',JSON.stringify(req),'--device',identity.deviceID]);
       const finish=async id=>until(async()=>{const r=await send({op:'status',execution_id:id});assert.equal(r.code,0,JSON.stringify(r));return ['claimed','starting','running','stopping'].includes(r.json.execution.state)?null:r.json.execution;});
       const id=crypto.randomUUID(), req={op:'start',execution_id:id,executable:'node',argv:['-e','process.stdout.write("OWN_NODE_STDOUT_771");process.stderr.write("OWN_NODE_STDERR_772")'],cwd:svc.dir};
+      const guiBefore=await cli(svc,['apps','--device',identity.deviceID]);assert.equal(guiBefore.code,0,JSON.stringify(guiBefore));
       const started=await send(req);assert.equal(started.code,0,JSON.stringify(started));
       const done=await finish(id);assert.equal(done.stdout,'OWN_NODE_STDOUT_771');assert.equal(done.stderr,'OWN_NODE_STDERR_772');assert.equal(done.exit_code,0);assert.equal(done.cleanup.owned_process_group_absent,true);
-      assert.equal((await send(req)).json.error.code,'duplicate_execution_id');
+      const duplicate=await send(req);assert.equal(duplicate.json.error.code,'duplicate_execution_id');assert.equal(duplicate.json.dispatch_state,'not_sent');
+      await sleep(2100);
+      const guiAfter=await cli(svc,['apps','--device',identity.deviceID]);assert.equal(guiAfter.code,0,JSON.stringify(guiAfter));
+      assert.notEqual(guiBefore.json.session_id,guiAfter.json.session_id);
+      const postIdle=await send({op:'status',execution_id:id});assert.equal(postIdle.code,0,JSON.stringify(postIdle));
+      assert.equal(postIdle.json.execution.stdout,done.stdout);
+      assert.equal(postIdle.json.session_id,started.json.session_id);
+      assert.notEqual(postIdle.json.session_id,guiAfter.json.session_id);
       const long=crypto.randomUUID();assert.equal((await send({...req,execution_id:long,argv:['-e','setInterval(()=>{},1000)']})).code,0);
       assert.equal((await send({op:'cancel',execution_id:long})).code,0);
       const cancelled=await finish(long);assert.equal(cancelled.state,'cancelled');assert.equal(cancelled.cleanup.owned_process_group_absent,true);
@@ -41,7 +49,33 @@ test('real CLI HTTP WS desktop controller command runtime executes only own fixt
       await until(async()=>{const r=await send({op:'status',execution_id:interactive});return r.json.execution.stdout.includes('reply=OWN_INPUT_你好');});
       assert.equal((await send({...input,input_id:crypto.randomUUID(),data:'',eof:true})).code,0);
       const interactiveDone=await finish(interactive);assert.equal(interactiveDone.exit_code,0);assert.equal(interactiveDone.stdin_state,'closed');assert.equal(interactiveDone.cleanup.owned_process_group_absent,true);
-      ctl.setCommandExecutionEnabled(false);assert.equal((await send({op:'start',execution_id:crypto.randomUUID(),executable:'node',argv:['-e','process.exit(0)'],cwd:svc.dir})).code,2);
+      // Force the real Desktop journal's compaction path, then query its archive.
+      const executor=ctl.commandExecutor;
+      const record=executor.journal.records.get(id);
+      executor.journal.maxRecords=1;
+      executor.journal.maintain();
+      executor.completed.delete(id);
+      const archived=await send({op:'status',execution_id:id});
+      assert.equal(archived.code,0,JSON.stringify(archived));assert.equal(archived.json.execution.state,'archived');
+      assert.equal(archived.json.execution.history_compacted,true);
+      assert.equal(archived.json.execution.output_available,false);
+      // Seed a durable unresolved metadata claim from a prior simulated boot.
+      // This does not create a process; the real journal retires the old claim.
+      const {CommandJournal}=await load('src/core/command-journal.js');
+      const priorBoot=crypto.randomUUID(), nextBoot=crypto.randomUUID(), retiredId=crypto.randomUUID();
+      executor.journal.maxRecords=1000;
+      executor.journal.persist({execution_id:retiredId,owner_hash:record.owner_hash,
+        state:'claimed',started_at:new Date().toISOString(),boot_session_id:priorBoot,
+        cleanup:null},true);
+      executor.journal=new CommandJournal({dir:journal,bootSessionId:()=>nextBoot});
+      const retired=await send({op:'status',execution_id:retiredId});
+      assert.equal(retired.code,0,JSON.stringify(retired));assert.equal(retired.json.execution.state,'retired_previous_boot');
+      assert.equal(retired.json.execution.stop_reason,'os_reboot');
+      assert.equal(retired.json.execution.cleanup.previous_process_lifetime_ended,true);
+      assert.equal(retired.json.execution.cleanup.external_effects_unproven,true);
+      ctl.setCommandExecutionEnabled(false);const disabled=await send({op:'start',execution_id:crypto.randomUUID(),executable:'node',argv:['-e','process.exit(0)'],cwd:svc.dir});
+      assert.equal(disabled.code,2);assert.equal(disabled.json.error.code,'command_execution_disabled');
+      assert.equal(disabled.json.dispatch_state,'not_sent');
       ctl.setCommandExecutionEnabled(true);ctl.setPaused(true);
       await until(async()=> (await cli(svc,['devices'])).json.devices[0].pause.reason==='local_pause');
       assert.equal((await send({op:'status',execution_id:id})).code,2);

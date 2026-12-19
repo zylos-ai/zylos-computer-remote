@@ -21,17 +21,32 @@ node scripts/computer.js exec '{"op":"cancel","execution_id":"SAME-UUID"}' --dev
 
 Generate a new UUID for a new intentional execution. Never retry a start after
 a timeout, disconnect, malformed acknowledgement or uncertain outcome. Query the
-original execution ID to reconcile. A runtime-owned durable metadata claim
+original execution ID on the same connection to reconcile. A runtime-owned durable metadata claim
 prevents replay; gateway transport itself does not provide a durable queue.
 
-Every operation requires explicit device selection. The gateway creates the
-current session and injects the authenticated local-agent principal; caller
+Every operation requires explicit device selection. The gateway creates a
+command session for the live connection and injects the authenticated local-agent principal; caller
 principal/session fields are rejected. Dispatch and response are scoped to the
-same live connection, session, pause and authorization revisions. Reconnection
-or revocation may suppress output and requires fresh admission, never replay.
+same live connection, command session, pause and authorization revisions. GUI
+idle expiration and GUI action budgets are independent of command calls.
+Command starts use a separate rolling minute budget with the configured action
+limit, and status polling consumes neither start budget nor GUI idle time.
+Reconnection ends the command scope, so the previous execution ID may no
+longer be queryable. Preserve its outcome as unresolved if the connection is
+lost. Reconnection or revocation may suppress output and requires fresh
+admission.
 
-Start accepts `timeout_ms` (100..300000, desktop default30000) and
-`max_output_bytes` (1024..1048576, desktop default65536). It acknowledges start;
+Status may report `archived` with `history_compacted:true` or
+`retired_previous_boot` with `stop_reason:os_reboot` when the corresponding
+Desktop journal record is accessible to the command session. These records
+carry no live output. A retired boot confirms the previous process lifetime
+ended while external effects remain unproven. Explicit Desktop refusals
+before command delivery report `dispatch_state:not_sent` for the current
+attempt. Duplicate IDs preserve the earlier execution's no-replay claim.
+Uncertain requests still report `dispatch_state:unknown`.
+
+Start accepts `timeout_ms` (100..300000, desktop default 30000) and
+`max_output_bytes` (1024..1048576, desktop default 65536). It acknowledges start;
 query `status` for completion and stdout/stderr. Output is capped, returned only
 in the explicit response, and is absent after a client restart or output-cache
 eviction. Command text and stdout/stderr are excluded from gateway history and
