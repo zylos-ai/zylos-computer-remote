@@ -233,3 +233,14 @@ test('explicit AX inspection reaches bounded native depth/node budgets while def
   assert.equal(normalizeAction({ ...target,max_depth:-1,max_nodes:-1 }).max_nodes,1);
   assert.throws(() => normalizeAction({ ...target,window_id:209819 }),/AX window id/);
 });
+
+
+test('CLI exposes validated focus-tail snapshots without private fields', () => {
+  const body = { status: 'ok', executed: 1 };
+  const read = snapshot => interpretExecute({ status_code: 200,
+    body: { ...body, focus_tail_feedback: snapshot } }).focus_tail_feedback;
+  assert.deepEqual(read({ version: 1, sequence: 2, state: 'clear', private: 'ignored' }),
+    { version: 1, sequence: 2, state: 'clear' });
+  assert.equal(read({ version: 1, sequence: 2, state: 'pending' }), undefined);
+  assert.equal(read({ version: 1, sequence: 0, state: 'clear' }), undefined);
+});

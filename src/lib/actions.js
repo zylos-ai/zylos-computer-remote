@@ -1,3 +1,4 @@
+import { focusTailFeedbackSnapshot } from './effect-feedback.js';
 import { AX_PAGE_ACTIONS, isAxPageAction, validateAxPageRequest, requiredSemanticActionCapabilities } from './semantic-action-contract.js';
 import { sanitizeCaptureOnlyResult } from './capture-only.js';
 import { sanitizeStrictAxObservationResult } from './strict-ax-observation.js';
@@ -407,6 +408,8 @@ export function interpretExecute(data, { save = saveScreenshot, captureBackend, 
     if (body[key] !== undefined) out[key] = body[key];
   }
   if (body.native_outcomes !== undefined) out.native_outcomes = safeNativeOutcomes(body.native_outcomes, { includeBundle: true });
+  const focusTail = focusTailFeedbackSnapshot(body);
+  if (focusTail) out.focus_tail_feedback = { version: focusTail.version, sequence: focusTail.sequence, state: focusTail.state };
   if (body.frontmost_app) out.frontmost_app = body.frontmost_app;
   if (body.foreground_owner) out.foreground_owner = body.foreground_owner;
   if (body.error && typeof body.error === 'object') {
