@@ -243,4 +243,23 @@ test('CLI exposes validated focus-tail snapshots without private fields', () => 
     { version: 1, sequence: 2, state: 'clear' });
   assert.equal(read({ version: 1, sequence: 2, state: 'pending' }), undefined);
   assert.equal(read({ version: 1, sequence: 0, state: 'clear' }), undefined);
+  const pending = {
+    state: 'awaiting_focus_tail', delivery_state: 'sent', error_code: null,
+    mutation_blocked: false, automatic_replay_allowed: false, protection_lineage: 8,
+    cleanup: { completed: null, tail_pending: true, target_cleanup_completed: true },
+  };
+  const pendingSnapshot = { version: 1, sequence: 3, state: 'pending' };
+  const fromOutcome = (outcome, snapshot) => interpretExecute({ status_code: 200,
+    body: { ...body, native_outcomes: [outcome], focus_tail_feedback: snapshot } });
+  assert.deepEqual(fromOutcome(pending, pendingSnapshot).focus_tail_feedback, pendingSnapshot);
+  const unresolved = {
+    ...pending, state: 'cleanup_unverified', owner_tail_disposition: 'unresolved', mutation_blocked: true,
+    cleanup: { ...pending.cleanup, tail_pending: false, owner_restoration_verified: false },
+  };
+  const result = fromOutcome(unresolved, { version: 1, sequence: 4, state: 'clear' });
+  assert.equal(result.focus_tail_feedback, undefined);
+  assert.equal(result.native_outcomes[0].owner_tail_disposition, 'unresolved');
+  assert.deepEqual(result.native_outcomes[0].cleanup, unresolved.cleanup);
+  const invalid = fromOutcome({ ...unresolved, owner_tail_disposition: 'private data' });
+  assert.equal(invalid.native_outcomes[0].owner_tail_disposition, null);
 });

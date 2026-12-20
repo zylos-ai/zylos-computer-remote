@@ -220,8 +220,12 @@ export function safeNativeOutcomes(value, { includeBundle = false } = {}) {
     events_posted: count(outcome?.events_posted), ax_actions_attempted: count(outcome?.ax_actions_attempted),
     focus_preparation_records: count(outcome?.focus_preparation_records),
     cleanup: { completed: bool(outcome?.cleanup?.completed), tail_pending: bool(outcome?.cleanup?.tail_pending),
-      ...(typeof outcome?.cleanup?.target_cleanup_completed === 'boolean' ? { target_cleanup_completed: outcome.cleanup.target_cleanup_completed } : {}) },
+      ...(typeof outcome?.cleanup?.target_cleanup_completed === 'boolean' ? { target_cleanup_completed: outcome.cleanup.target_cleanup_completed } : {}),
+      ...(typeof outcome?.cleanup?.owner_restoration_verified === 'boolean' ? { owner_restoration_verified: outcome.cleanup.owner_restoration_verified } : {}) },
     ...(positive(outcome?.protection_lineage) ? { protection_lineage: positive(outcome.protection_lineage) } : {}),
+    ...(outcome?.owner_tail_disposition !== undefined ? {
+      owner_tail_disposition: pick(outcome.owner_tail_disposition, ['verified', 'yielded_to_user', 'revoked_clean', 'unresolved']),
+    } : {}),
     error_code: pick(outcome?.error_code, [...ERROR_CODES, 'unknown']),
     mutation_blocked: bool(outcome?.mutation_blocked), automatic_replay_allowed: bool(outcome?.automatic_replay_allowed),
   }));
