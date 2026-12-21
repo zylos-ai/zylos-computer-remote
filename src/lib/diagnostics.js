@@ -224,6 +224,7 @@ export function safeNativeOutcomes(value, { includeBundle = false } = {}) {
       ...(typeof outcome?.cleanup?.owner_restoration_verified === 'boolean' ? { owner_restoration_verified: outcome.cleanup.owner_restoration_verified } : {}) },
     ...(positive(outcome?.protection_lineage) ? { protection_lineage: positive(outcome.protection_lineage) } : {}),
     ...(outcome?.target_process_changed === true ? { target_process_changed: true } : {}),
+    ...(outcome?.owner_restoration_unverified === true ? { owner_restoration_unverified: true } : {}),
     ...(outcome?.owner_tail_disposition !== undefined ? {
       owner_tail_disposition: pick(outcome.owner_tail_disposition, ['verified', 'yielded_to_user', 'revoked_clean', 'unresolved']),
     } : {}),

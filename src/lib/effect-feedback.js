@@ -49,13 +49,14 @@ export function focusTailFeedbackSnapshot(result) {
   if (!Array.isArray(outcomes)) return null;
   const pending = outcomes.some(pendingFocusTailOutcome);
   if (snapshot.state !== 'uncertain' && pending !== (snapshot.state === 'pending')) return null;
-  const releasedTargetExit = o => snapshot.state === 'uncertain'
-    && o?.state === 'tail_authority_released' && o.target_process_changed === true
+  const releasedWithoutRestoration = o => snapshot.state === 'uncertain'
+    && o?.state === 'tail_authority_released'
+    && (o.target_process_changed === true || o.owner_restoration_unverified === true)
     && o.owner_tail_disposition === 'revoked_clean' && o.mutation_blocked === false
     && o.automatic_replay_allowed === false && o.delivery_state === 'sent'
     && o.cleanup?.completed === null && o.cleanup.tail_pending === false
     && o.cleanup.target_cleanup_completed === true && o.cleanup.owner_restoration_verified === false;
-  if (!outcomes.every(o => pendingFocusTailOutcome(o) || releasedTargetExit(o)
+  if (!outcomes.every(o => pendingFocusTailOutcome(o) || releasedWithoutRestoration(o)
     || feedbackNativeOutcomesSafe({ native_outcomes: [o] }))) return null;
   return snapshot;
 }
