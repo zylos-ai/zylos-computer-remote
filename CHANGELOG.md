@@ -2,6 +2,10 @@
 
 ## [Unreleased]
 
+## [0.1.9]
+
+Paired with OpenMax Computer Use 0.1.19.
+
 - Report macOS account identity and current console session for capable clients. Account-session refusals require owner action before continuing.
 - Add the capability-negotiated host command and stdin protocol, with explicit local authorization and bounded receipts.
 - Support exact-window capture-only observations, with pixel-only bindings and no input authority.
