@@ -1,6 +1,6 @@
 ---
 name: computer-remote
-version: 0.1.8
+version: 0.1.9
 description: >-
   Drive the owner's Mac directly: take screenshots, click, double-click, drag,
   scroll, type text, press shortcuts, switch apps and list running apps through
