@@ -77,6 +77,7 @@ export function validateActions(actions, maxBatch, targetApp = null) {
     if (Object.hasOwn(a, 'capture_only') && !['get_window', 'observe_window'].includes(a.type)) return `actions[${i}].capture_only is only supported by get_window and observe_window`;
     if (Object.hasOwn(a, 'ax_read_only') && !['get_window', 'observe_window'].includes(a.type)) return `actions[${i}].ax_read_only is only supported by get_window and observe_window`;
     if (!ACTION_TYPES.has(a.type)) return `actions[${i}].type ${JSON.stringify(a.type)} is not supported`;
+    if (Object.hasOwn(a, 'input_method')) return `actions[${i}].input_method belongs inside a bound act_window action`;
     if (Object.hasOwn(a, 'scroll_unit')) return `actions[${i}] scroll_unit is supported only on a bound act_window scroll action`;
     if (a.type !== 'act_window' && Object.hasOwn(a.action || {}, 'scroll_unit')) return `actions[${i}] scroll_unit is supported only on a bound act_window scroll action`;
     if (WINDOW_ACTIONS.has(a.type)) {

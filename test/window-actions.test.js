@@ -163,3 +163,20 @@ test('explicit native input is negotiated only on bound click and text actions',
   }
   assert.throws(() => normalizeAction({ ...base, action: { type: 'open', x: 1, y: 2, input_method: 'native' } }));
 });
+
+test('top-level input_method is rejected before legacy action normalization or dispatch', () => {
+  for (const action of [
+    { type: 'click', x: 1, y: 2 },
+    { type: 'double_click', x: 1, y: 2 },
+    { type: 'type', text: 'remaining text' },
+    { type: 'click', element: 1 },
+  ]) {
+    assert.doesNotThrow(() => normalizeAction(action));
+    assert.equal(validateActions([action], 10), '');
+    for (const input_method of ['native', null]) {
+      const request = { ...action, input_method };
+      assert.throws(() => normalizeAction(request), /input_method belongs inside a bound act_window action/);
+      assert.match(validateActions([request], 10), /input_method belongs inside a bound act_window action/);
+    }
+  }
+});

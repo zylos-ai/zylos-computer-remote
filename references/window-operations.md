@@ -41,10 +41,18 @@ secure fields and monitoring failures. `current_resource_mutation_allowed:false`
 keeps that write resource blocked even when read-only recovery is allowed.
 Subsequent read-only results can include bounded `native_outcomes`, keyed by
 `native_request_id`, with `awaiting_native`, `terminal`, `helper_exited`,
-`awaiting_focus_tail`, `awaiting_observation` or `cleanup_unverified` state,
+`awaiting_focus_tail`, `awaiting_observation`, `cleanup_unverified` or
+`tail_authority_released` state,
 `mutation_blocked`, counts and cleanup evidence. A late reply or helper exit alone
 provides insufficient proof of successful cleanup. No input payload is returned
 by this outcome interface, and no outcome authorizes automatic write replay.
+
+### Owner protection outcome fields
+
+- `tail_authority_released` records release of the prior owner-focus protection. Read `mutation_blocked` before planning further input and verify the previous action's effect.
+- `owner_tail_disposition` can be `verified`, `yielded_to_user`, `revoked_clean` or `unresolved`. Respect the user's foreground choice after a yield. For unresolved protection, follow the continuation and cleanup evidence.
+- `target_process_changed:true` records a target process change. Rebind and observe the intended window before planning the next action.
+- `owner_restoration_unverified:true` records unverified foreground restoration. `cleanup.owner_restoration_verified:true` provides positive restoration evidence. Check target cleanup and foreground restoration independently.
 
 ### Detached owner-focus cleanup and effect feedback
 
