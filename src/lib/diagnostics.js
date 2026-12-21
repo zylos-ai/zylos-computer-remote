@@ -211,7 +211,7 @@ export function safeNativeOutcomes(value, { includeBundle = false } = {}) {
   if (!Array.isArray(value)) return null;
   return value.slice(0, 256).map(outcome => ({
     native_request_id: positive(outcome?.native_request_id), method: pick(outcome?.method, OUTCOME_METHODS),
-    state: pick(outcome?.state, ['awaiting_native', 'terminal', 'helper_exited', 'awaiting_focus_tail', 'awaiting_observation', 'cleanup_unverified']),
+    state: pick(outcome?.state, ['awaiting_native', 'terminal', 'helper_exited', 'awaiting_focus_tail', 'awaiting_observation', 'cleanup_unverified', 'tail_authority_released']),
     resource: { pid: positive(outcome?.resource?.pid),
       ...(includeBundle ? { bundle_id: typeof outcome?.resource?.bundle_id === 'string'
         && /^[a-zA-Z0-9][a-zA-Z0-9_.-]{0,254}$/.test(outcome.resource.bundle_id) ? outcome.resource.bundle_id : null } : {}) },

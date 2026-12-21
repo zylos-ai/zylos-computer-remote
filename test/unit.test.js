@@ -262,6 +262,18 @@ test('CLI exposes validated focus-tail snapshots without private fields', () => 
   assert.equal(result.native_outcomes[0].owner_tail_disposition, 'unresolved');
   assert.equal(result.native_outcomes[0].target_process_changed, true);
   assert.deepEqual(result.native_outcomes[0].cleanup, unresolved.cleanup);
+  const released = {
+    ...unresolved, state: 'tail_authority_released', owner_tail_disposition: 'revoked_clean',
+    mutation_blocked: false,
+  };
+  const releasedResult = fromOutcome(released, { version: 1, sequence: 5, state: 'uncertain' });
+  assert.equal(releasedResult.native_outcomes[0].state, released.state);
+  assert.equal(releasedResult.native_outcomes[0].owner_tail_disposition, 'revoked_clean');
+  assert.equal(releasedResult.native_outcomes[0].target_process_changed, true);
+  assert.equal(releasedResult.native_outcomes[0].mutation_blocked, false);
+  assert.deepEqual(releasedResult.native_outcomes[0].cleanup, released.cleanup);
+  assert.equal(releasedResult.focus_tail_feedback.state, 'uncertain');
+  assert.equal(fromOutcome(released, { version: 1, sequence: 6, state: 'clear' }).focus_tail_feedback, undefined);
   const invalid = fromOutcome({ ...unresolved, owner_tail_disposition: 'private data' });
   assert.equal(invalid.native_outcomes[0].owner_tail_disposition, null);
 });
