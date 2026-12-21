@@ -416,3 +416,10 @@ keyboard diagnostics. The response reports `capture_only:true`,
 binding and fresh observation for input. Gateway tracking retains 128
 capture-only handles per connection/session, evicting the oldest when full;
 Desktop remains authoritative for handle expiry.
+
+When the client advertises `background_window_native_input_v1`, bound `click`,
+`double_click`, and `type` actions accept `"input_method":"native"`. After an
+AX action, observe the actual target and plan the remaining action from the
+current state. For example, an observed missing suffix may be inserted with a
+fresh bound `type` action carrying this field. The selected native event path
+uses the existing exact-window admission, cleanup, and delivery receipts.

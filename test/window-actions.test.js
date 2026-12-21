@@ -150,3 +150,16 @@ test('local capture-only contract accepts diagnostic requests and prevents input
   assert.throws(() => scope.prepare(connection, session, [{ type: 'act_window', handle: 'bound' }]), /cannot accept input/);
   assert.deepEqual(scope.prepare(connection, session, [{ type: 'observe_window', handle: 'bound' }]), [{ type: 'observe_window', handle: 'bound', capture_only: true }]);
 });
+
+test('explicit native input is negotiated only on bound click and text actions', () => {
+  const base = { type: 'act_window', handle: 'h', observation_id: 'o' };
+  for (const action of [{ type: 'click', x: 1, y: 2 }, { type: 'double_click', x: 1, y: 2 }, { type: 'type', text: 'suffix' }]) {
+    const request = { ...base, action: { ...action, input_method: 'native' } };
+    assert.deepEqual(normalizeAction(request), request);
+    assert.equal(validateActions([request], 10), '');
+    assert.ok(requiredWindowCapabilities([request]).includes('background_window_native_input_v1'));
+    assert.ok(!requiredWindowCapabilities([{ ...base, action }]).includes('background_window_native_input_v1'));
+    assert.throws(() => normalizeAction({ ...base, action: { ...action, input_method: 'auto' } }));
+  }
+  assert.throws(() => normalizeAction({ ...base, action: { type: 'open', x: 1, y: 2, input_method: 'native' } }));
+});
