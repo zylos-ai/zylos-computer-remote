@@ -174,3 +174,18 @@ AX action, observe the actual target and plan the remaining action from the
 current state. For example, an observed missing suffix may be inserted with a
 fresh bound `type` action carrying this field. The selected native event path
 uses the existing exact-window admission, cleanup, and delivery receipts.
+
+## Post-action visual feedback
+
+On clients advertising `window_visual_feedback_v1`, set `visual_feedback: true`
+on an actionable `observe_window` and on the subsequent standalone
+`act_window` that uses its observation ID. A successful, settled action can
+return a new exact-window `observation` in the same response.
+
+The action result reports `visual_feedback.status` as `changed`, `unchanged`,
+or `insufficient_evidence`. A comparable post-action sample includes its
+`observation_id`. The comparison concerns decoded pixels of the same window
+and geometry at the two sample times. Animations and cursors can change pixels,
+and delayed UI changes can occur after the sample. Use the returned screenshot
+to check the expected outcome. Delivery and cleanup retain their existing
+receipts and rules.
