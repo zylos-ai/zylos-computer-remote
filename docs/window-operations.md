@@ -167,3 +167,10 @@ Normal interaction requires a separate binding and fresh authorization. The
 gateway tracks up to 128 capture-only handles per connection/session and
 evicts the oldest when the scope fills. Desktop independently validates every
 handle and rejects expired bindings.
+
+When the client advertises `background_window_native_input_v1`, bound `click`,
+`double_click`, and `type` actions accept `"input_method":"native"`. After an
+AX action, observe the actual target and plan the remaining action from the
+current state. For example, an observed missing suffix may be inserted with a
+fresh bound `type` action carrying this field. The selected native event path
+uses the existing exact-window admission, cleanup, and delivery receipts.

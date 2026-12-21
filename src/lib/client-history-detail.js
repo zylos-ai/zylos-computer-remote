@@ -10,7 +10,7 @@ const codes = new Set([
   'emergency_stop', 'file_access_denied', 'file_chooser_delivery_uncertain', 'file_chooser_unverified',
   'foreground_disallowed', 'foreground_receiver_unverified', 'foreground_resource_busy',
   'foreground_target_changed', 'helper_timeout', 'identity_unavailable', 'internal', 'inventory_failed',
-  'native_cleanup_pending', 'needs_app_grant', 'observation_timeout', 'paused', 'permission_missing',
+  'focus_handoff_pending', 'background_cleanup_pending', 'native_cleanup_pending', 'needs_app_grant', 'observation_timeout', 'paused', 'permission_missing',
   'pointer_feedback_unavailable', 'postcondition_failed', 'rate_limited', 'screen_locked', 'secure_field',
   'session_not_on_console', 'stale_handle', 'stale_observation', 'stale_target', 'target_identity_required',
   'timeout', 'unsupported_action', 'unsupported_capability', 'user_input_conflict', 'user_takeover',

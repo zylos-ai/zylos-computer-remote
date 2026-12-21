@@ -10,6 +10,8 @@
 
 - Support Desktop's `focus_tail_feedback_v1` capability and versioned `focus_tail_feedback` snapshots. Proven pending owner-focus cleanup temporarily defers effect feedback until a newer verified clear snapshot arrives. Future clean receipts can acquire provenance. The original pending receipt stays ineligible and genuine uncertainty remains sticky.
 - Publish allowlisted pending and unresolved outcome states, target-cleanup evidence and protection lineage through the diagnostics serializer.
+- Support explicit native input for fresh bound click, double-click and type actions on capable clients. Reject top-level `input_method` before dispatch.
+- Report released owner protection, foreground restoration evidence, and pending handoff or cleanup through Agent diagnostics.
 - Deploy Remote before the Desktop build advertising this capability. Older Desktop clients retain the existing contract. Older Remote versions fail closed for effect feedback on pending-tail Desktop receipts.
 
 ## [0.1.8] - 2026-12-16

@@ -1,6 +1,7 @@
 // Shared window action contract. Keep this self-contained module byte-identical
 // in the desktop client, local gateway and OpenMax CLI; no action aliases here.
 export const WINDOW_ACTION_CONTRACT = 'window_actions_v1';
+export const NATIVE_INPUT_CAPABILITY = 'background_window_native_input_v1';
 export const SCROLL_TRANSPORT_CAPABILITY = 'background_window_scroll_transport_v1';
 export const SCROLL_UNIT_CAPABILITY = 'background_window_scroll_unit_v1';
 export const SCROLL_POSITION_CAPABILITY = 'background_window_scroll_position_v1';
@@ -13,9 +14,9 @@ export const CAPTURE_BACKEND_CAPABILITY = 'exact_window_capture_backend_v1';
 export const CAPTURE_BACKENDS = Object.freeze(['screencapture_cli', 'screencapturekit']);
 export const DEVICE_CAPABILITY_ENFORCEMENT = 'device_capability_enforcement_v1';
 export const WINDOW_ACTION_SCHEMA = Object.freeze({
-  click: ['x','y','button'], double_click: ['x','y','button'], open: ['x','y'],
+  click: ['x','y','button','input_method'], double_click: ['x','y','button','input_method'], open: ['x','y'],
   focus_field: ['x','y'], move: ['x','y'], drag: ['x','y','to_x','to_y','button'],
-  scroll: ['x','y','delta_x','delta_y','scroll_transport','scroll_unit'], press: ['key','delivery_mode'], type: ['text'], paste: ['text','delivery_mode'], choose_file: ['root_id', 'relative_path'],
+  scroll: ['x','y','delta_x','delta_y','scroll_transport','scroll_unit'], press: ['key','delivery_mode'], type: ['text','input_method'], paste: ['text','delivery_mode'], choose_file: ['root_id', 'relative_path'],
   set_scroll_position: ['ref','axis','position'],
 });
 const bad = (message) => Object.assign(new Error(message), { status: 400 });
@@ -132,7 +133,7 @@ export function normalizeWindowAction(a) {
           || relative.includes('\\') || relative.includes('\0') || relative.split('/').some(part => !part || part === '.' || part === '..')) throw bad('Invalid relative_path');
         out = { type, root_id: op.root_id, relative_path: relative };
       } else if (type === 'type' || type === 'paste') {
-        fields(op, type === 'paste' ? ['type', 'text', 'delivery_mode'] : ['type', 'text']);
+        fields(op, type === 'paste' ? ['type', 'text', 'delivery_mode'] : ['type', 'text', 'input_method']);
         if (typeof op.text !== 'string' || !op.text || op.text.length > 100000) throw bad('text must contain 1..100000 characters');
         out = { type, text: op.text };
         if (type === 'paste' && op.delivery_mode !== undefined) {
@@ -140,6 +141,10 @@ export function normalizeWindowAction(a) {
           out.delivery_mode = op.delivery_mode;
         }
       } else throw bad('Unsupported window action: ' + type);
+      if (op.input_method !== undefined) {
+        if (!['click','double_click','type'].includes(type) || op.input_method !== 'native') throw bad('input_method must be native for click, double_click or type');
+        out.input_method = op.input_method;
+      }
       return { type: a.type, handle: token(a.handle, 'handle'), observation_id: token(a.observation_id, 'observation_id'), action: out };
     }
     default: throw bad('Unsupported window operation: ' + a.type);
@@ -163,6 +168,7 @@ export function requiredWindowCapabilities(actions) {
     if (a.type === 'get_foreground_owner') { required.add('foreground_owner_snapshot_v1'); continue; }
     if (a.type === 'act_window') {
       required.add(WINDOW_ACTION_CONTRACT);
+      if (a.action.input_method === 'native') required.add(NATIVE_INPUT_CAPABILITY);
       if (a.action.type === 'scroll' && a.action.scroll_unit !== undefined) required.add(SCROLL_UNIT_CAPABILITY);
       if (a.action.type === 'set_scroll_position') required.add(SCROLL_POSITION_CAPABILITY);
       if (a.action.type === 'scroll' && a.action.scroll_transport !== undefined) required.add(SCROLL_TRANSPORT_CAPABILITY);

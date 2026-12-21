@@ -233,3 +233,52 @@ test('explicit AX inspection reaches bounded native depth/node budgets while def
   assert.equal(normalizeAction({ ...target,max_depth:-1,max_nodes:-1 }).max_nodes,1);
   assert.throws(() => normalizeAction({ ...target,window_id:209819 }),/AX window id/);
 });
+
+
+test('CLI exposes validated focus-tail snapshots without private fields', () => {
+  const body = { status: 'ok', executed: 1 };
+  const read = snapshot => interpretExecute({ status_code: 200,
+    body: { ...body, focus_tail_feedback: snapshot } }).focus_tail_feedback;
+  assert.deepEqual(read({ version: 1, sequence: 2, state: 'clear', private: 'ignored' }),
+    { version: 1, sequence: 2, state: 'clear' });
+  assert.equal(read({ version: 1, sequence: 2, state: 'pending' }), undefined);
+  assert.equal(read({ version: 1, sequence: 0, state: 'clear' }), undefined);
+  const pending = {
+    state: 'awaiting_focus_tail', delivery_state: 'sent', error_code: null,
+    mutation_blocked: false, automatic_replay_allowed: false, protection_lineage: 8,
+    cleanup: { completed: null, tail_pending: true, target_cleanup_completed: true },
+  };
+  const pendingSnapshot = { version: 1, sequence: 3, state: 'pending' };
+  const fromOutcome = (outcome, snapshot) => interpretExecute({ status_code: 200,
+    body: { ...body, native_outcomes: [outcome], focus_tail_feedback: snapshot } });
+  assert.deepEqual(fromOutcome(pending, pendingSnapshot).focus_tail_feedback, pendingSnapshot);
+  const unresolved = {
+    ...pending, state: 'cleanup_unverified', owner_tail_disposition: 'unresolved', mutation_blocked: true,
+    target_process_changed: true,
+    cleanup: { ...pending.cleanup, tail_pending: false, owner_restoration_verified: false },
+  };
+  const result = fromOutcome(unresolved, { version: 1, sequence: 4, state: 'clear' });
+  assert.equal(result.focus_tail_feedback, undefined);
+  assert.equal(result.native_outcomes[0].owner_tail_disposition, 'unresolved');
+  assert.equal(result.native_outcomes[0].target_process_changed, true);
+  assert.deepEqual(result.native_outcomes[0].cleanup, unresolved.cleanup);
+  const released = {
+    ...unresolved, state: 'tail_authority_released', owner_tail_disposition: 'revoked_clean',
+    mutation_blocked: false,
+  };
+  const releasedResult = fromOutcome(released, { version: 1, sequence: 5, state: 'uncertain' });
+  assert.equal(releasedResult.native_outcomes[0].state, released.state);
+  assert.equal(releasedResult.native_outcomes[0].owner_tail_disposition, 'revoked_clean');
+  assert.equal(releasedResult.native_outcomes[0].target_process_changed, true);
+  assert.equal(releasedResult.native_outcomes[0].mutation_blocked, false);
+  assert.deepEqual(releasedResult.native_outcomes[0].cleanup, released.cleanup);
+  assert.equal(releasedResult.focus_tail_feedback.state, 'uncertain');
+  assert.equal(fromOutcome(released, { version: 1, sequence: 6, state: 'clear' }).focus_tail_feedback, undefined);
+  const advisory = fromOutcome({ ...released, target_process_changed: undefined,
+    owner_restoration_unverified: true }, { version: 1, sequence: 7, state: 'uncertain' });
+  assert.equal(advisory.native_outcomes[0].owner_restoration_unverified, true);
+  assert.equal(advisory.native_outcomes[0].mutation_blocked, false);
+  assert.equal(advisory.focus_tail_feedback.state, 'uncertain');
+  const invalid = fromOutcome({ ...unresolved, owner_tail_disposition: 'private data' });
+  assert.equal(invalid.native_outcomes[0].owner_tail_disposition, null);
+});

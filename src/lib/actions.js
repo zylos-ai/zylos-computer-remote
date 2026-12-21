@@ -1,3 +1,4 @@
+import { focusTailFeedbackSnapshot } from './effect-feedback.js';
 import { AX_PAGE_ACTIONS, isAxPageAction, validateAxPageRequest, requiredSemanticActionCapabilities } from './semantic-action-contract.js';
 import { sanitizeCaptureOnlyResult } from './capture-only.js';
 import { sanitizeStrictAxObservationResult } from './strict-ax-observation.js';
@@ -127,6 +128,7 @@ export function normalizeAction(a, i = 0) {
   if (!a || typeof a !== 'object' || Array.isArray(a)) throw bad(`actions[${i}] must be an object`);
   const t = a.type || a.action;
   rejectUnboundScrollPosition({ ...a, type: t });
+  if (Object.hasOwn(a, 'input_method')) throw bad('input_method belongs inside a bound act_window action');
   if (Object.hasOwn(a, 'scroll_unit')) throw bad('scroll_unit is supported only on a bound act_window scroll action');
   if (t !== 'act_window' && Object.hasOwn(a.action || {}, 'scroll_unit')) throw bad('scroll_unit is supported only on a bound act_window scroll action');
   if (Object.hasOwn(a, 'capture_only') && !['get_window', 'observe_window'].includes(t)) throw bad('capture_only is only supported by get_window and observe_window');
@@ -407,6 +409,8 @@ export function interpretExecute(data, { save = saveScreenshot, captureBackend, 
     if (body[key] !== undefined) out[key] = body[key];
   }
   if (body.native_outcomes !== undefined) out.native_outcomes = safeNativeOutcomes(body.native_outcomes, { includeBundle: true });
+  const focusTail = focusTailFeedbackSnapshot(body);
+  if (focusTail) out.focus_tail_feedback = { version: focusTail.version, sequence: focusTail.sequence, state: focusTail.state };
   if (body.frontmost_app) out.frontmost_app = body.frontmost_app;
   if (body.foreground_owner) out.foreground_owner = body.foreground_owner;
   if (body.error && typeof body.error === 'object') {

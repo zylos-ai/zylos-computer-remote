@@ -278,9 +278,11 @@ Read `native_outcomes` on subsequent read-only results to inspect tracked native
 requests. `awaiting_native` awaits a reply, `terminal` records a final reply,
 `awaiting_focus_tail` records pending owner-focus cleanup, and
 `awaiting_observation` records a pending pointer-cleanup recheck. `helper_exited`
-and `cleanup_unverified` require further evidence. Inspect `mutation_blocked`,
+and `cleanup_unverified` require further evidence. `tail_authority_released`
+records release of the previous foreground protection. Inspect `mutation_blocked`,
 delivery and cleanup together. A terminal reply or idle status alone never
-authorizes replay.
+authorizes replay. See the [owner protection outcome fields](references/window-operations.md#owner-protection-outcome-fields)
+for how to interpret foreground restoration evidence.
 `foreground_context.before/after` and restoration status describe a possible
 agent-planned recovery, not an automatic restoration command. `preserve_user_choice`
 must not be overridden by restoring an old foreground.
@@ -558,16 +560,21 @@ observation for each `act_window`.
 
 | `act_window.action.type` | Fields | Negotiated behavior |
 |---|---|---|
-| `click` | `x,y,button?` | Left tries eligible AXPress first; right tries advertised AXShowMenu on eligible controls. Only a read-only miss can select native input. Middle uses native input. |
-| `double_click` | `x,y,button?` | Physical double-click semantics; do not substitute semantic open. |
+| `click` | `x,y,button?,input_method?` | By default, left tries eligible AXPress and right tries advertised AXShowMenu on eligible controls. A read-only miss can select native input. Middle uses native input. |
+| `double_click` | `x,y,button?,input_method?` | Physical double-click semantics; do not substitute semantic open. |
 | `open` | `x,y` | Explicit semantic intent; requires eligible advertised AXOpen. Refuse if unavailable; never guess a double-click. Requires `background_window_open`. |
 | `move` | `x,y` | Targeted native pointer event; do not promise true hover or a moved hardware cursor. |
 | `drag` | `x,y,to_x,to_y,button?` | Targeted native press/drag/release. |
 | `scroll` | `x,y,delta_x?,delta_y?` | Targeted native wheel events; at least one delta must be nonzero. No general AX reveal/scroll adaptation is promised. |
 | `press` | `key,delivery_mode?` | Default/`auto` uses the guarded background key route. Explicit `foreground` requires `foreground_window_key_v1` and an already-front exact observed window; no activation or fallback. |
-| `type` | `text` | Insert into the proven focused text receiver: read-only AXSelectedText preparation first where eligible, otherwise native Unicode keys only before any mutation attempt. Terminal grids skip the AX insertion route. |
+| `type` | `text,input_method?` | Insert into the proven focused text receiver. The default route prepares AXSelectedText read-only where eligible and can choose native Unicode keys before any mutation attempt. Terminal grids use the native route. |
 | `paste` | `text` | Explicit clipboard transaction with bounded supported-format snapshot and restoration. Never choose it as an automatic text-input fallback. |
 | `choose_file` | `root_id,relative_path` | Advance one stage of selecting an explicitly requested existing granted file in an exact native Open panel. Requires `background_window_file_chooser`; observe afresh between stages. No Save/authorization dialog or arbitrary host path. |
+
+For these three actions, `input_method:"native"` requires
+`background_window_native_input_v1` and goes directly through native input.
+Place the field inside the bound action. After AX input, independently observe
+the effect and use a fresh bound action for any remaining work.
 
 The schema also names `focus_field`, but the normal candidate does not compile
 or advertise its experimental capability. Do not call it unless a separately
@@ -628,6 +635,7 @@ for exact receiver binding, navigation and recovery.
 | `stale_handle`, `stale_observation`, identity/geometry drift | Rebind or reobserve; verify prior effects and replan from new content. Keep task progress; do not replay old coordinates. |
 | `foreground_resource_busy`, `foreground_target_changed` | Yield the current foreground action. Observe/replan a new step or defer the shared resource; no blind input retry. |
 | `wait_for_authorization` / `waiting_for_authorization` | Wait for owner-local authorization or monitoring repair; no foreground/alternate-route bypass. |
+| `focus_handoff_pending`, `background_cleanup_pending` | Inspect the tracked outcome read-only. Wait for the affected input resource to become eligible, then obtain a fresh observation and plan the remaining action. |
 | `native_cleanup_pending` | Keep writes to that input resource blocked; inspect available state read-only. Idle is not cleanup proof. |
 | `permission_missing` | Report the exact missing grant; owner completes OS authorization locally. |
 | `device_offline` | Tell the owner once; do not poll in a loop. |
