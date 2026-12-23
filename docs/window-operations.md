@@ -189,3 +189,9 @@ and geometry at the two sample times. Animations and cursors can change pixels,
 and delayed UI changes can occur after the sample. Use the returned screenshot
 to check the expected outcome. Delivery and cleanup retain their existing
 receipts and rules.
+
+The baseline is the prior bound observation, which can be up to 30 seconds old.
+Independent UI changes can produce changed pixels even after a no-op. Equal
+pixels do not establish a failed action and must never authorize replay.
+Insufficient evidence conveys no comparison conclusion. Verified effect
+feedback requires a separate bound observation in the history.

@@ -180,3 +180,18 @@ test('top-level input_method is rejected before legacy action normalization or d
     }
   }
 });
+
+test('visual feedback survives normalization and requires capability before dispatch', () => {
+  const observe = { type: 'observe_window', handle: 'w', visual_feedback: true };
+  const act = { type: 'act_window', handle: 'w', observation_id: 'o', action: { type: 'press', key: 'enter' }, visual_feedback: true };
+  for (const action of [observe, act]) {
+    assert.deepEqual(normalizeAction(action), action);
+    assert.equal(validateActions([action], 10), '');
+    assert.ok(requiredWindowCapabilities([action]).includes('window_visual_feedback_v1'));
+    assert.throws(() => normalizeAction({ ...action, visual_feedback: false }));
+  }
+  for (const action of [{ type: 'click', x: 1, y: 1 }, { type: 'get_window', bundle_id: 'test.app' }]) {
+    assert.throws(() => normalizeAction({ ...action, visual_feedback: true }));
+    assert.notEqual(validateActions([{ ...action, visual_feedback: true }], 10), '');
+  }
+});

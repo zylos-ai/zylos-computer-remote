@@ -73,6 +73,7 @@ export function validateActions(actions, maxBatch, targetApp = null) {
   if (actions.length > maxBatch) return `at most ${maxBatch} actions per call`;
   for (const [i, a] of actions.entries()) {
     if (!a || typeof a !== 'object' || Array.isArray(a)) return `actions[${i}] must be an object`;
+    if (Object.hasOwn(a, "visual_feedback") && !["observe_window", "act_window"].includes(a.type)) return `actions[${i}]: visual_feedback is only supported by observe_window and act_window`;
     try { rejectUnboundScrollPosition(a); } catch (error) { return `actions[${i}]: ${error.message}`; }
     if (Object.hasOwn(a, 'capture_only') && !['get_window', 'observe_window'].includes(a.type)) return `actions[${i}].capture_only is only supported by get_window and observe_window`;
     if (Object.hasOwn(a, 'ax_read_only') && !['get_window', 'observe_window'].includes(a.type)) return `actions[${i}].ax_read_only is only supported by get_window and observe_window`;

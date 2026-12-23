@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Support opt-in exact-window post-action visual comparison against the preceding observation on capable Desktop clients.
+
 ## [0.1.9]
 
 Paired with OpenMax Computer Use 0.1.19.
