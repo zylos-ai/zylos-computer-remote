@@ -1,3 +1,4 @@
+export const VISUAL_FEEDBACK_CAPABILITY = 'window_visual_feedback_v1';
 // Shared window action contract. Keep this self-contained module byte-identical
 // in the desktop client, local gateway and OpenMax CLI; no action aliases here.
 export const WINDOW_ACTION_CONTRACT = 'window_actions_v1';
@@ -76,15 +77,17 @@ export function normalizeWindowAction(a) {
         ...(a.window_id !== undefined ? { window_id: positive(a.window_id, 'window_id') } : {}),
         ...(a.ax_read_only === true ? { ax_read_only: true } : {}), ...(a.capture_only === true ? { capture_only: true } : {}) };
     case 'observe_window':
-      fields(a, ['type', 'handle', 'capture_backend', 'keyboard_diagnostics', 'ax_read_only', 'capture_only']);
+      fields(a, ['type', 'handle', 'capture_backend', 'keyboard_diagnostics', 'ax_read_only', 'capture_only', 'visual_feedback']);
+      validateVisualFeedback(a);
       if (a.ax_read_only !== undefined && a.ax_read_only !== true) throw bad('ax_read_only must be true when supplied');
       if (a.capture_only !== undefined && a.capture_only !== true) throw bad('capture_only must be true when supplied');
       if (a.capture_only === true && (a.ax_read_only === true || a.keyboard_diagnostics === true)) throw bad('capture_only cannot request AX reads or keyboard diagnostics');
       if (a.keyboard_diagnostics !== undefined && a.keyboard_diagnostics !== true) throw bad('keyboard_diagnostics must be true when supplied');
       if (a.capture_backend !== undefined && !CAPTURE_BACKENDS.includes(a.capture_backend)) throw bad('capture_backend must be screencapture_cli|screencapturekit');
-      return { type: a.type, handle: token(a.handle, 'handle'), ...(a.capture_backend !== undefined ? { capture_backend: a.capture_backend } : {}), ...(a.keyboard_diagnostics === true ? { keyboard_diagnostics: true } : {}), ...(a.ax_read_only === true ? { ax_read_only: true } : {}), ...(a.capture_only === true ? { capture_only: true } : {}) };
+      return { type: a.type, handle: token(a.handle, 'handle'), ...(a.visual_feedback === true ? { visual_feedback: true } : {}), ...(a.capture_backend !== undefined ? { capture_backend: a.capture_backend } : {}), ...(a.keyboard_diagnostics === true ? { keyboard_diagnostics: true } : {}), ...(a.ax_read_only === true ? { ax_read_only: true } : {}), ...(a.capture_only === true ? { capture_only: true } : {}) };
     case 'act_window': {
-      fields(a, ['type', 'handle', 'observation_id', 'action']);
+      fields(a, ['type', 'handle', 'observation_id', 'action', 'visual_feedback']);
+      validateVisualFeedback(a);
       const op = a.action;
       if (!object(op)) throw bad('act_window requires an action object');
       const type = op.type;
@@ -145,7 +148,7 @@ export function normalizeWindowAction(a) {
         if (!['click','double_click','type'].includes(type) || op.input_method !== 'native') throw bad('input_method must be native for click, double_click or type');
         out.input_method = op.input_method;
       }
-      return { type: a.type, handle: token(a.handle, 'handle'), observation_id: token(a.observation_id, 'observation_id'), action: out };
+      return { type: a.type, handle: token(a.handle, 'handle'), observation_id: token(a.observation_id, 'observation_id'), action: out, ...(a.visual_feedback === true ? { visual_feedback: true } : {}) };
     }
     default: throw bad('Unsupported window operation: ' + a.type);
   }
@@ -154,15 +157,22 @@ export function normalizeWindowAction(a) {
 
 // These capabilities describe transport support, not whether a particular app
 // accepts background input. Runtime target checks and explicit refusals still apply.
+function validateVisualFeedback(action) {
+  if (action.visual_feedback !== undefined && action.visual_feedback !== true) throw bad('visual_feedback must be true when supplied');
+  if (action.visual_feedback === true && (action.capture_only || action.ax_read_only)) throw bad('visual_feedback requires an actionable window');
+}
+
 export function requiredWindowCapabilities(actions) {
   const required = new Set();
   for (const action of actions) {
     rejectUnboundScrollPosition(action);
+    if (Object.hasOwn(action || {}, 'visual_feedback') && !['observe_window', 'act_window'].includes(action?.type)) throw bad('visual_feedback is only supported by observe_window and act_window');
     if (Object.hasOwn(action || {}, 'capture_only') && !['get_window', 'observe_window'].includes(action?.type)) throw bad('capture_only is only supported by get_window and observe_window');
     if (Object.hasOwn(action || {}, 'scroll_unit')) throw bad('scroll_unit is supported only on a bound act_window scroll action');
     if (action?.type !== 'act_window' && Object.hasOwn(action?.action || {}, 'scroll_unit')) throw bad('scroll_unit is supported only on a bound act_window scroll action');
     if (!WINDOW_ACTIONS.has(action?.type)) continue;
     const a = normalizeWindowAction(action);
+    if (a.visual_feedback === true) required.add(VISUAL_FEEDBACK_CAPABILITY);
     if (a.ax_read_only === true) required.add(STRICT_AX_OBSERVATION_CAPABILITY);
     if (a.capture_only === true) required.add(CAPTURE_ONLY_CAPABILITY);
     if (a.type === 'get_foreground_owner') { required.add('foreground_owner_snapshot_v1'); continue; }

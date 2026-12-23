@@ -128,6 +128,7 @@ export function normalizeAction(a, i = 0) {
   if (!a || typeof a !== 'object' || Array.isArray(a)) throw bad(`actions[${i}] must be an object`);
   const t = a.type || a.action;
   rejectUnboundScrollPosition({ ...a, type: t });
+  if (Object.hasOwn(a, 'visual_feedback') && !['observe_window', 'act_window'].includes(t)) throw bad('visual_feedback is only supported by observe_window and act_window');
   if (Object.hasOwn(a, 'input_method')) throw bad('input_method belongs inside a bound act_window action');
   if (Object.hasOwn(a, 'scroll_unit')) throw bad('scroll_unit is supported only on a bound act_window scroll action');
   if (t !== 'act_window' && Object.hasOwn(a.action || {}, 'scroll_unit')) throw bad('scroll_unit is supported only on a bound act_window scroll action');

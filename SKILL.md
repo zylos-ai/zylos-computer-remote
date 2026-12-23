@@ -556,6 +556,17 @@ node $C act '[{"type":"act_window","handle":"RETURNED_HANDLE","observation_id":"
 Do not send a sequence of input actions on one observation. Use a fresh
 observation for each `act_window`.
 
+For optional post-action pixels, check for `window_visual_feedback_v1`.
+Set `visual_feedback:true` on both observe and the standalone bound action.
+The baseline is the last bound observation (up to 30 seconds before delivery).
+The returned same-window screenshot can support contextual verification.
+`changed` indicates different pixels, including independent UI changes.
+`unchanged` indicates equal pixels at the two sample times; delayed rendering
+or an effective action without repaint is possible. Never replay based on
+unchanged pixels. `insufficient_evidence` provides no comparison conclusion.
+For verified effect feedback, issue a separate bound observation to create
+the required history record. Honor delivery and cleanup receipts throughout.
+
 ## Bound actions and routing
 
 | `act_window.action.type` | Fields | Negotiated behavior |
