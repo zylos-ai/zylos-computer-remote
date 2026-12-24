@@ -66,6 +66,24 @@ Use `--device` when selection is ambiguous. Output is JSON: exit 0 means the
 request completed, exit 2 means a non-ok device result, exit 1 means usage or
 transport failure. Inspect the result; success alone does not prove UI effect.
 
+## Application screenshots
+
+Use `screenshot --app BUNDLE` to see the target app, including its visible
+popups. On clients advertising `app_capture_stream_v1`, an app-filtered
+ScreenCaptureKit stream can serve successive requests. For a standalone
+bound action, omit `--no-screenshot` to receive the app picture with the
+action receipt. For other actions pass `--app BUNDLE` explicitly.
+
+App screenshots help identify the next window. Obtain an exact, actionable
+window observation before sending `act_window`. An app screenshot can omit
+another app’s overlay at the same point. For a separately planned foreground
+click, pass the pixel coordinates of the fresh screenshot without rescaling.
+A `foreground_target_changed` refusal with `not_sent` can mean the actual
+desktop point belongs to another app. Confirm that the intended window is
+unobstructed before planning a new foreground action. A screenshot error after
+input carries no new visual evidence. Inspect the input receipt and get a new
+observation before deciding the next step.
+
 ## Select the macOS account as well as the computer
 
 `devices` includes nullable `macos_user` / `macos_uid` for the client's login

@@ -81,3 +81,20 @@ test('execute preserves sanitized top-level and nested proof and refuses before 
   assert.throws(() => interpretExecute(envelope, { save }), { code: 'capture_failed' });
   assert.equal(saves, 0);
 });
+
+test('execute relays app stream provenance and keeps input receipts if post-action capture fails', () => {
+  const save = () => 'app.png';
+  const screenshot = { b64: 'AA==', width: 10, height: 10, capture_source: 'app_stream' };
+  const render = body => interpretExecute({ status_code: 200, body: { status: 'ok', ...body } }, { save });
+  const captured = render({ screenshot: { ...screenshot, app: 'com.example.editor' } });
+  assert.equal(captured.screenshot.capture_source, 'app_stream');
+  assert.equal(render({ screenshot }).screenshot.capture_source, undefined);
+
+  const receipt = { type: 'act_window', mechanism: 'AXPress', delivery_state: 'sent' };
+  const failed = render({ executed: 1, action_results: [receipt],
+    screenshot_error: { code: 'window_not_found', message: 'PRIVATE' } });
+  assert.equal(failed.executed, 1);
+  assert.deepEqual(failed.action_results, [receipt]);
+  assert.deepEqual(failed.screenshot_error, { code: 'window_not_found' });
+  assert.equal(failed.screenshot, undefined);
+});
