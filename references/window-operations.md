@@ -434,10 +434,20 @@ uses the existing exact-window admission, cleanup, and delivery receipts.
 
 ## Post-action visual feedback
 
-With `window_visual_feedback_v1`, optional `visual_feedback: true` is accepted
-on actionable `observe_window` and standalone `act_window`. The baseline is
-the previous bound observation (up to 30 seconds old). A later same-window
-sample can report changed, unchanged or insufficient evidence. Independent
-UI changes or delayed repaint affect the comparison. Never replay based on
-unchanged pixels. The optional observation does not upgrade delivery receipts.
-Verified effect feedback requires a separate bound observation history entry.
+With `window_visual_feedback_v1`, set `visual_feedback: true` on both the
+actionable `observe_window` and its standalone `act_window`. Opting in
+only on the observation leaves the subsequent action on its normal
+execution path. Remote returns HTTP 400 for the flag on other action
+types or on `capture_only` and `ax_read_only` observations.
+
+The observation ID expires after 30 seconds and can be used once.
+Actions using an expired or consumed ID fail before dispatch with
+HTTP 409 (`stale_observation`). Use a new observation for the next action.
+A sent action in a multi-action request keeps its delivery receipt and
+can report `insufficient_evidence` because the batch skips automatic
+post-action sampling.
+
+A standalone same-window comparison can report `changed`, `unchanged`,
+or `insufficient_evidence`. Independent UI changes or delayed repaint
+affect the comparison. Never replay based on unchanged pixels. Verified
+effect feedback requires a separate bound observation history entry.

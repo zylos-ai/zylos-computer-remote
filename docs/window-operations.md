@@ -190,7 +190,20 @@ and delayed UI changes can occur after the sample. Use the returned screenshot
 to check the expected outcome. Delivery and cleanup retain their existing
 receipts and rules.
 
-The baseline is the prior bound observation, which can be up to 30 seconds old.
+Setting `visual_feedback: true` only on the observation leaves a subsequent
+action on its normal execution path. Requests with `visual_feedback` on a
+top-level action other than `observe_window` or `act_window`, or on a
+`capture_only` or `ax_read_only` observation, fail Remote validation with
+HTTP 400.
+
+The prior bound observation ID is single-use and expires after 30 seconds.
+An action using an expired or consumed ID fails before dispatch with
+HTTP 409 (`stale_observation`). Observe again before choosing the next
+action. If two actions in the same batch use one ID and the first is sent,
+the second is rejected and the first keeps its `sent` receipt. Multi-action
+requests skip automatic post-action sampling, so the first action's
+visual feedback can report `insufficient_evidence`.
+
 Independent UI changes can produce changed pixels even after a no-op. Equal
 pixels do not establish a failed action and must never authorize replay.
 Insufficient evidence conveys no comparison conclusion. Verified effect

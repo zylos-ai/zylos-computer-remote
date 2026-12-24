@@ -557,8 +557,12 @@ Do not send a sequence of input actions on one observation. Use a fresh
 observation for each `act_window`.
 
 For optional post-action pixels, check for `window_visual_feedback_v1`.
-Set `visual_feedback:true` on both observe and the standalone bound action.
-The baseline is the last bound observation (up to 30 seconds before delivery).
+Set `visual_feedback: true` on both the actionable observation and its
+bound action. Submit the action by itself for automatic post-action
+sampling. In a multi-action request a sent action can retain its
+delivery receipt and report `insufficient_evidence`.
+Use the observation ID once within 30 seconds. On HTTP 409
+(`stale_observation`), observe again and plan from the fresh result.
 The returned same-window screenshot can support contextual verification.
 `changed` indicates different pixels, including independent UI changes.
 `unchanged` indicates equal pixels at the two sample times; delayed rendering
