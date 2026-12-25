@@ -173,6 +173,15 @@ node $C screenshot --shot-edge 960 --jpeg=60                       # smaller ima
   `screenshot_options_v1`. Check the returned MIME type and dimensions. A missing image,
   unsupported client or PNG fallback for JPEG yields `screenshot_options_applied:false`.
 
+## Computer Use Brain (experimental)
+
+For a goal-level task in one app window, `node $C brain start --goal TEXT --app BUNDLE [--dry-run] --wait`
+runs observe → plan (≤3 actions per model call) → gated execution → local AX verification inside
+the service, then `brain status|answer|stop TASK_ID`. `waiting_user` carries a question: relay it
+to the user and send their decision with `brain answer TASK_ID approve|cancel`. Never answer it
+yourself. Without a configured Core model only trivial goals (press return/escape, scroll) run.
+See [docs/brain.md](docs/brain.md) for states, evidence and configuration.
+
 ## Choose the task route before input
 
 Distinguish a requested result from a requested UI reproduction. When the result

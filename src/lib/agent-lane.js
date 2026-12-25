@@ -25,6 +25,8 @@ import { sendJSON, readJSON } from './device-lane.js';
 import { CLOSE_UNPAIRED } from './hub.js';
 import { WINDOW_ACTIONS, normalizeWindowAction, requiredWindowCapabilities, DEVICE_CAPABILITY_ENFORCEMENT, rejectUnboundScrollPosition } from './window-actions.js';
 import { resumePrincipal } from './resume-intent.js';
+import { createBrainService } from './brain/service.js';
+import { coreModelConfig, createCoreModel } from './brain/model.js';
 import { createFileRequests } from './file-transfer.js';
 import { createUpdaterDiagnostics, validateDiagnosticsQuery } from './updater-diagnostics.js';
 import { historyRecord, validateHistoryQuery, validateEffectFeedback, summarizeHistory, validateClientHistoryQuery, sanitizeClientHistory, sanitizeClientHistoryDetail } from './history.js';
@@ -276,7 +278,7 @@ function capabilityRefusal(deviceId, missing) {
     ...transportFailureEvidence({ dispatch_state: 'not_sent' }), retry_input: false } };
 }
 
-export function createAgentLane({ cfg, store, codes, hub, token, log, history, enrollment, now = Date.now }) {
+export function createAgentLane({ cfg, store, codes, hub, token, log, history, enrollment, now = Date.now, brainModel, brainDecider = null }) {
   const elementIndex = new ElementIndex();
   function deviceView(d) {
     const c = hub.live(d.device_id);
@@ -542,6 +544,24 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
     return result;
   }
 
+  // Computer Use Brain (docs/brain.md). Model is config-gated: without
+  // COMPUTER_REMOTE_BRAIN_CORE_URL + COMPUTER_REMOTE_BRAIN_MODEL only the fast path runs.
+  const brainModelConfig = brainModel === undefined ? coreModelConfig(process.env) : null;
+  const brainUserTimeout = Number(process.env.COMPUTER_REMOTE_BRAIN_USER_TIMEOUT_MS);
+  const brain = createBrainService({ resolveDevice, execute, log, now,
+    model: brainModel !== undefined ? brainModel : brainModelConfig ? createCoreModel(brainModelConfig) : null, decider: brainDecider,
+    limits: Number.isFinite(brainUserTimeout) && brainUserTimeout > 0 ? { userTimeoutMs: brainUserTimeout } : {} });
+
+  async function brainRoute(req, res, p) {
+    if (req.method === 'POST' && p === '/v1/brain/tasks') return sendJSON(res, 200, brain.start(await readJSON(req, 16 * 1024)));
+    const m = p.match(/^\/v1\/brain\/tasks\/([A-Za-z0-9-]{1,64})(\/stop|\/answer)?$/);
+    if (!m) return sendJSON(res, 404, { error: 'not_found' });
+    if (req.method === 'GET' && !m[2]) return sendJSON(res, 200, brain.get(m[1]));
+    if (req.method === 'POST' && m[2] === '/stop') return sendJSON(res, 200, await brain.stop(m[1]));
+    if (req.method === 'POST' && m[2] === '/answer') return sendJSON(res, 200, brain.answer(m[1], await readJSON(req, 4096)));
+    return sendJSON(res, 404, { error: 'not_found' });
+  }
+
   const server = http.createServer(async (req, res) => {
     if (!isLoopback(req.socket.remoteAddress) || hasProxyHeaders(req.headers)) {
       return sendJSON(res, 403, { error: 'forbidden', message: 'agent lane is loopback-only and refuses proxied requests' });
@@ -552,6 +572,7 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
     try {
       if (req.method === 'GET' && p === '/v1/authorization-events') return sendJSON(res, 200, hub.grantEvents.snapshot());
       if (req.method === 'GET' && p === '/v1/health') return sendJSON(res, 200, { ok: true });
+      if (p === '/v1/brain/tasks' || p.startsWith('/v1/brain/tasks/')) return await brainRoute(req, res, p);
       if (req.method === 'GET' && p === '/v1/diagnostics') return sendJSON(res, 200,
         await updaterDiagnostics(validateDiagnosticsQuery(new URL(req.url, 'http://x').searchParams)));
       if (req.method === 'GET' && (p === '/v1/client-history' || p === '/v1/client-history/detail')) {
@@ -654,5 +675,5 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
       return sendJSON(res, 500, { error: 'internal' });
     }
   });
-  return { server };
+  return { server, brain };
 }
