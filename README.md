@@ -88,6 +88,9 @@ and its own acknowledgment.
 
 ## Usage and tests
 
+Experimental Computer Use Brain (goal-level tasks with a safety gate and an evidence
+ledger, `computer.js brain …`, `POST /v1/brain/tasks`): see `docs/brain.md`.
+
 See `SKILL.md` for agent usage. Tests: `npm test` (JS simulated device +
 cws-connect Go `cmd/fake-device`, built from `feat/computer-use-device-gateway`;
 the Go test is skipped when Go or the repo is unavailable).
