@@ -30,7 +30,7 @@ function snapshotObs(s, at) {
 }
 
 export function createLaneDevice({ execute, device, target, now = Date.now }) {
-  let handle = null;
+  let handle = null, handleInfo = null;
   const run = (actions, extra = {}) => execute({ device, action: 'computer.batch',
     params: { actions, screenshot_after: false, target_app: target.bundle_id, interaction_policy: 'background_preferred', ...extra } });
 
@@ -41,8 +41,16 @@ export function createLaneDevice({ execute, device, target, now = Date.now }) {
     const h = r.body?.window_handle;
     if (r.status_code !== 200 || r.body?.status !== 'ok' || typeof h?.handle !== 'string') throw fail(`bind_failed:${r.body?.error?.code || r.body?.error || r.status_code}`);
     if (target.pid !== undefined && h.pid !== undefined && h.pid !== target.pid) throw fail('window_changed');
-    handle = h.handle;
+    handle = h.handle; handleInfo = { pid: h.pid, window_id: h.window_id };
     return handle;
+  }
+
+  function stamp(obs) {
+    const st = obs.target || {};
+    if (st.pid !== undefined && handleInfo?.pid !== undefined && st.pid !== handleInfo.pid) { handle = null; throw fail('window_changed'); }
+    obs.target = { ...st, pid: st.pid ?? handleInfo?.pid, window_id: st.window_id ?? handleInfo?.window_id };
+    obs.device_id = device;
+    return obs;
   }
 
   async function observeWindow() {
@@ -58,6 +66,9 @@ export function createLaneDevice({ execute, device, target, now = Date.now }) {
       const s = r.body?.ax_snapshot;
       if (r.status_code !== 200 || r.body?.status !== 'ok' || !Array.isArray(s?.nodes)) throw fail(`ax_snapshot_failed:${r.body?.error?.code || r.body?.error || r.status_code}`);
       const obs = snapshotObs(s, now());
+      // Stamp device + window identity from the bound handle so every dispatch can be checked against it.
+      await bind();
+      stamp(obs);
       if (!image) return obs;
       const o = await observeWindow();
       const shot = o.screenshot;
@@ -80,7 +91,7 @@ export function createLaneDevice({ execute, device, target, now = Date.now }) {
         const r = await run([a]);
         const receipt = classifyReceipt(r);
         const post = r.body?.post_ax_snapshot;
-        if (receipt.delivery === 'delivered' && Array.isArray(post?.nodes)) receipt.post = snapshotObs(post, now());
+        if (receipt.delivery === 'delivered' && Array.isArray(post?.nodes)) { const p = snapshotObs(post, now()); try { receipt.post = handleInfo ? stamp(p) : p; } catch { receipt.post = p; } }
         return receipt;
       }
       // Keys and pointer actions: bound to the locked window through act_window.

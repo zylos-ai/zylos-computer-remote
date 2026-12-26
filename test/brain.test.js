@@ -20,7 +20,7 @@ const baseNodes = () => [
 ];
 
 class FakeDevice {
-  constructor({ nodes = baseNodes(), image = null, target = { bundle_id: 'test.app', pid: 42 } } = {}) {
+  constructor({ nodes = baseNodes(), image = null, target = { bundle_id: 'test.app', pid: 42, window_id: 7 } } = {}) {
     this.nodes = nodes; this.image = image; this.target = target;
     this.acts = []; this.observes = []; this.snap = 0;
     this.receipt = null; // (step, dev) => receipt | Promise | undefined
@@ -120,7 +120,7 @@ test('cross-window / unauthorized proposals: zero dispatch', async () => {
   // stale ref (nothing sent), the re-observation sees another window -> blocked.
   const moved = new FakeDevice();
   moved.receipt = (step, d) => d.target.pid !== 42 ? { delivery: 'stale', executed: 0, error_code: 'stale_ref' } : undefined;
-  const m2 = createScriptedModel([() => { moved.target = { bundle_id: 'test.app', pid: 99 }; return HELLO_PLAN; }]);
+  const m2 = createScriptedModel([() => { moved.target = { bundle_id: 'test.app', pid: 99, window_id: 7 }; return HELLO_PLAN; }]);
   const r2 = await makeTask({ device: moved, model: m2 }).task.start();
   assert.equal(r2.state, 'blocked');
   assert.equal(r2.reason, 'window_changed');
@@ -465,4 +465,58 @@ test('Core infer adapter against a mock HTTP server', async () => {
     assert.equal(v.state, 'passed');
     assert.equal(device.acts.length, 2);
   } finally { server.close(); }
+});
+
+// ---------------------------------------------------------------- per-dispatch binding (momo review, 12-26)
+
+test('stop while the async gate is pending: gate finishes, nothing is dispatched', async () => {
+  let release; const pending = new Promise(r => { release = r; });
+  let entered = false;
+  const decider = async () => { entered = true; await pending; return { verdict: 'allow' }; };
+  const model = createScriptedModel([HELLO_PLAN]);
+  const { task, device } = makeTask({ model, decider });
+  const done = task.start();
+  await until(() => entered);
+  const stopped = task.stop();
+  release();
+  await stopped; const v = await done;
+  assert.equal(v.state, 'cancelled');
+  assert.equal(v.reason, 'stopped_by_user');
+  assert.equal(delivered(device), 0, 'stop that lands during the gate must win over dispatch');
+});
+
+for (const missing of ['pid', 'window_id']) {
+  test(`observation without ${missing}: paused, zero dispatch (background and dry_run)`, async () => {
+    for (const mode of ['background', 'dry_run']) {
+      const target = { bundle_id: 'test.app', pid: 42, window_id: 7 }; delete target[missing];
+      const device = new FakeDevice({ target });
+      const model = createScriptedModel([HELLO_PLAN]);
+      const { task } = makeTask({ model, device, mode });
+      const v = await task.start();
+      assert.equal(v.state, 'blocked', `${mode}: ${JSON.stringify(v)}`);
+      assert.equal(v.reason, 'window_identity_missing');
+      assert.equal(delivered(device), 0);
+    }
+  });
+}
+
+test('window identity lost mid-plan: step 2 is not dispatched', async () => {
+  const device = new FakeDevice();
+  device.receipt = (step, d) => { if (step.kind === 'element') { delete d.target.window_id; return { delivery: 'delivered', executed: 1, post: { at: Date.now(), snapshot_id: 99, target: { ...d.target }, nodes: structuredClone(d.nodes) } }; } };
+  const model = createScriptedModel([HELLO_PLAN]);
+  const { task } = makeTask({ model, device });
+  const v = await task.start();
+  assert.equal(v.reason, 'window_identity_missing', JSON.stringify(v));
+  assert.equal(delivered(device), 1, 'only the first step went out');
+});
+
+test('device mismatch on the observation: blocked, zero dispatch', async () => {
+  const device = new FakeDevice();
+  const orig = device.observe.bind(device);
+  device.observe = async (o) => ({ ...(await orig(o)), device_id: 'other-mac' });
+  const model = createScriptedModel([HELLO_PLAN]);
+  const task = new BrainTask({ id: 't1', goal: 'type hello into message and press return', target: TARGET, mode: 'background', device, model, deviceId: 'my-mac', sleep: instantSleep() });
+  const v = await task.start();
+  assert.equal(v.reason, 'device_changed');
+  assert.equal(delivered(device), 0);
 });

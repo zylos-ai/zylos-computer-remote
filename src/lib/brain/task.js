@@ -26,6 +26,7 @@ export const DEFAULT_LIMITS = Object.freeze({ maxModelCalls: 50, maxDurationMs: 
 export const SCROLL_LINE_POINTS = 40;
 const SCROLL_DOWN_SIGN = -1;
 
+const isPixelAction = (a) => (a.type === 'click' || a.type === 'scroll') && a.x !== undefined;
 class Stop extends Error { constructor(state, reason, extra = {}) { super(reason); this.state = state; this.reason = reason; this.extra = extra; } }
 const abortError = () => Object.assign(new Error('aborted'), { name: 'AbortError' });
 const isAbort = (e) => e?.name === 'AbortError' || e?.code === 'ABORT_ERR';
@@ -155,11 +156,13 @@ export class BrainTask {
   }
 
   // Lock pid/window on the first observation; any later mismatch blocks (never follow another window).
+  // An observation without pid or window_id cannot be bound, so it pauses the task instead of guessing.
   lockTarget(obs) {
     const t = obs?.target || {};
+    if (obs?.device_id != null && this.deviceId != null && String(obs.device_id) !== String(this.deviceId)) throw new Stop('blocked', 'device_changed');
     if (t.bundle_id !== this.target.bundle_id) throw new Stop('blocked', 'window_changed');
     for (const k of ['pid', 'window_id']) {
-      if (t[k] === undefined) continue;
+      if (t[k] === undefined || t[k] === null) throw new Stop('blocked', 'window_identity_missing');
       if (this.target[k] === undefined) this.target[k] = t[k];
       else if (String(this.target[k]) !== String(t[k])) throw new Stop('blocked', 'window_changed');
     }
@@ -232,6 +235,9 @@ export class BrainTask {
   }
 
   finishDryRun(plan, obs, source = 'model') {
+    // Same binding checks as a real dispatch; dry-run just never sends.
+    this.checkStop();
+    this.lockTarget(obs);
     this.proposal = { source, expected_result: plan.expected_result ?? null, done: !!plan.done, ask_user: plan.ask_user ?? null,
       verify: plan.verify ?? null, snapshot_id: obs.snapshot_id ?? null, image_sent: !!obs.image,
       actions: plan.actions.map(a => ({ ...a, gate: this.previewGate(a, obs) })) };
@@ -384,6 +390,15 @@ export class BrainTask {
         plan = { ...plan, actions: plan.actions.slice(0, i + 1) };
       }
       approved = null;
+      // Final check after every async gate/answer and right before dispatch:
+      // stop, device/pid/window binding, and observation freshness.
+      this.checkStop();
+      if (this.now() - this.startedAt >= this.limits.maxDurationMs) throw new Stop('budget_exhausted', 'time_budget');
+      this.lockTarget(cur);
+      if (isPixelAction(a) && this.now() - cur.at > this.limits.freshMs) {
+        entry.gate = { ...entry.gate, verdict: 'refused', reason: 'stale_observation' }; entry.delivery = 'not_sent'; this.record(entry);
+        return { obs: cur, note: `step ${i + 1} refused: screenshot too old for a pixel action (nothing sent); replan on a fresh observation`, progress, allDelivered: false };
+      }
       const step = this.toDeviceStep(a, cur, resolved);
       const t0 = this.now();
       let receipt;
