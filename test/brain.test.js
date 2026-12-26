@@ -520,3 +520,28 @@ test('device mismatch on the observation: blocked, zero dispatch', async () => {
   assert.equal(v.reason, 'device_changed');
   assert.equal(delivered(device), 0);
 });
+
+// ---------------------------------------------------------------- real-Mac findings on 18ad239 (momo, TextEdit)
+
+test('field exposes no AX value (TextEdit AXTextArea): text typed once, return still sent, no retype', async () => {
+  const nodes = baseNodes(); nodes[1] = { role: 'AXTextArea', title: 'Message' }; // no value field at all
+  const device = new FakeDevice({ nodes });
+  const origAct = device.act.bind(device);
+  device.act = async (step) => { const r = await origAct(step); delete device.nodes[1].value; return r; };
+  const model = createScriptedModel([HELLO_PLAN, { done: true, actions: [], expected_result: 'done' }]);
+  const { task } = makeTask({ model, device });
+  const v = await task.start();
+  assert.deepEqual(device.acts.map(a => a.kind), ['element', 'key'], JSON.stringify(v.ledger));
+  assert.equal(device.acts.filter(a => a.op === 'type').length, 1, 'never typed twice');
+  assert.equal(v.ledger[0].local, 'value_unverifiable');
+  assert.match(model.calls[1]?.note ?? JSON.stringify(model.calls[1] ?? {}), /do NOT type it again/);
+});
+
+test('scroll direction: down/right positive, up/left negative (matches act_window and real Mac)', () => {
+  const { task } = makeTask();
+  const step = (direction) => task.toDeviceStep({ type: 'scroll', direction, amount: 1 }, { observation_id: null }, {});
+  assert.ok(step('down').delta_y > 0);
+  assert.ok(step('up').delta_y < 0);
+  assert.ok(step('right').delta_x > 0);
+  assert.ok(step('left').delta_x < 0);
+});

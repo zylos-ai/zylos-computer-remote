@@ -24,7 +24,8 @@ export const DEFAULT_LIMITS = Object.freeze({ maxModelCalls: 50, maxDurationMs: 
   freshMs: 5_000, backoffMs: [1_000, 2_000, 4_000], confirmIrreversible: true });
 // CGEvent wheel convention: positive = up. Confirm with Desktop (see docs/brain.md).
 export const SCROLL_LINE_POINTS = 40;
-const SCROLL_DOWN_SIGN = -1;
+// act_window scroll (pixel unit): positive delta_y = content moves down the document; verified on a real Mac (TextEdit, 18ad239).
+const SCROLL_DOWN_SIGN = 1;
 
 const isPixelAction = (a) => (a.type === 'click' || a.type === 'scroll') && a.x !== undefined;
 class Stop extends Error { constructor(state, reason, extra = {}) { super(reason); this.state = state; this.reason = reason; this.extra = extra; } }
@@ -318,7 +319,7 @@ export class BrainTask {
       case 'click': return { kind: 'pointer', op: 'click', x: resolved.point.x, y: resolved.point.y, observation_id: obs.observation_id };
       case 'scroll': {
         const n = (a.amount ?? 3) * SCROLL_LINE_POINTS;
-        const delta = { up: [0, -SCROLL_DOWN_SIGN * n], down: [0, SCROLL_DOWN_SIGN * n], left: [n, 0], right: [-n, 0] }[a.direction];
+        const delta = { up: [0, -SCROLL_DOWN_SIGN * n], down: [0, SCROLL_DOWN_SIGN * n], left: [-n, 0], right: [n, 0] }[a.direction];
         const p = resolved.point;
         return { kind: 'pointer', op: 'scroll', ...(p ? { x: p.x, y: p.y, observation_id: obs.observation_id } : { at: 'window_center' }), delta_x: delta[0], delta_y: delta[1] };
       }
@@ -450,6 +451,7 @@ export class BrainTask {
       const v = goalCheck(plan.verify, planObs.nodes, cur.nodes);
       if (this.ledger.length) this.ledger.at(-1).timings_ms.goal_verify = this.now() - t0;
       if (v.ok) return { obs: cur, verified: v.reason, progress: true, allDelivered: true };
+      if (v.reason === 'value_unverifiable') return { obs: cur, note: 'all planned steps were delivered; the field exposes no value so the text cannot be read back - do NOT type it again; finish if nothing else is needed', progress: true, allDelivered: delivered > 0 };
       return { obs: cur, note: `all planned steps ran; goal check failed (${v.reason})`, progress, allDelivered: delivered > 0 };
     }
     return { obs: cur, note: 'all planned steps ran; goal not verified yet - check the new observation', progress, allDelivered: true };
