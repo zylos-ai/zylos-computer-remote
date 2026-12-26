@@ -65,6 +65,9 @@ function modelError(code, message, extra = {}) { return Object.assign(new Error(
 /** Pull the model's JSON/text out of the assumed Core response shapes. */
 export function extractInferOutput(body) {
   if (!body || typeof body !== 'object') return null;
+  // Core 1.3.0 (verified sample): {ok, text, json, backend, latency_ms, usage}
+  if (body.json && typeof body.json === 'object') return body.json;
+  if (typeof body.text === 'string') return body.text;
   const o = body.output;
   if (o && typeof o === 'object') {
     if (o.json && typeof o.json === 'object') return o.json;
@@ -77,11 +80,11 @@ export function extractInferOutput(body) {
 }
 
 /**
- * Zylos Core 1.3 `infer` adapter. ASSUMED request/response shape (see docs/brain.md):
+ * Zylos Core 1.3 `infer` adapter. Shape verified against a real Core 1.3.0 sample:
  *   POST {url}/api/capabilities/v1/infer  Authorization: Bearer <token>
- *   {provider, model, effort, input:{system, messages:[{role:"user",content:[{type:"text",text},{type:"image",mime_type,data_base64}]}]},
- *    output:{format:"json"}, max_output_tokens}
- *   200 -> {output:{json}|{text}} | {output_text}; 429 (+Retry-After) -> rate limited.
+ *   {provider, model, effort, system, messages:[{role:"user",content:[{type:"text",text},{type:"image_base64",media_type,data}]}],
+ *    response_format:"json", timeout_ms}
+ *   200 -> {ok:true, text, json, backend, latency_ms, usage}; ok:false -> model_error; 429 (+Retry-After) -> rate limited.
  */
 export function createCoreModel({ url, token = null, provider = null, model, effort = null, timeoutMs = 60_000, fetchImpl = fetch }) {
   if (!url || !model) throw new Error('Core model needs url and model');
@@ -89,10 +92,10 @@ export function createCoreModel({ url, token = null, provider = null, model, eff
     describe: () => ({ kind: 'core_infer', provider, model, effort }),
     async plan(input, { signal } = {}) {
       const content = [{ type: 'text', text: buildUserText(input) }];
-      if (input.image) content.push({ type: 'image', mime_type: input.image.mime || 'image/png', data_base64: input.image.b64 });
+      if (input.image) content.push({ type: 'image_base64', media_type: input.image.mime || 'image/png', data: input.image.b64 });
       const body = { ...(provider ? { provider } : {}), model, ...(effort ? { effort } : {}),
-        input: { system: SYSTEM_PROMPT, messages: [{ role: 'user', content }] },
-        output: { format: 'json' }, max_output_tokens: 1024, metadata: { purpose: 'computer_use_brain' } };
+        system: SYSTEM_PROMPT, messages: [{ role: 'user', content }],
+        response_format: 'json', timeout_ms: timeoutMs };
       const sig = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
       let res;
       try {
@@ -113,6 +116,7 @@ export function createCoreModel({ url, token = null, provider = null, model, eff
       if (text.length > MAX_RESPONSE_BYTES) throw modelError('model_output_oversized', 'Core infer response too large');
       let json;
       try { json = JSON.parse(text); } catch { throw modelError('model_bad_response', 'Core infer response is not JSON'); }
+      if (json && json.ok === false) throw modelError('model_error', 'Core infer returned ok:false');
       const out = extractInferOutput(json);
       if (out === null) throw modelError('model_bad_response', 'Core infer response has no output');
       return out;

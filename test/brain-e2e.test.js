@@ -36,7 +36,7 @@ async function mockCore(handler) {
     seen.push({ url: req.url, body: JSON.parse(body) });
     const out = await handler(seen.at(-1));
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify({ output: { text: JSON.stringify(out) } }));
+    res.end(JSON.stringify({ ok: true, text: JSON.stringify(out), json: out }));
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   return { url: `http://127.0.0.1:${server.address().port}`, seen, close: () => new Promise(r => { server.closeAllConnections?.(); server.close(r); }) };
@@ -47,7 +47,7 @@ const PLAN = { actions: [{ type: 'type', element: 1, text: 'hello' }, { type: 'k
 
 test('brain e2e: one Core infer call types hello + return through the real gateway, verified from AX', async () => {
   let gate;
-  const core = await mockCore(async ({ body }) => { if (gate) await gate; return body.input.messages[0].content[0].text.includes('Goal: wait') ? { ask_user: 'Which?' } : PLAN; });
+  const core = await mockCore(async ({ body }) => { if (gate) await gate; return body.messages[0].content[0].text.includes('Goal: wait') ? { ask_user: 'Which?' } : PLAN; });
   const svc = await startService({ COMPUTER_REMOTE_BRAIN_CORE_URL: core.url, COMPUTER_REMOTE_BRAIN_MODEL: 'fixture-vision', COMPUTER_REMOTE_BRAIN_USER_TIMEOUT_MS: '60000' });
   const device = new SimDevice({ baseURL: svc.deviceURL });
   const headers = { 'X-Computer-Remote-Token': svc.token() };
@@ -77,7 +77,7 @@ test('brain e2e: one Core infer call types hello + return through the real gatew
     assert.equal(core.seen.length, 2);
     assert.equal(core.seen[1].url, INFER_PATH);
     assert.equal(core.seen[1].body.model, 'fixture-vision');
-    assert.equal(core.seen[1].body.input.messages[0].content.length, 1, 'elements-only: no image sent');
+    assert.equal(core.seen[1].body.messages[0].content.length, 1, 'elements-only: no image sent');
     assert.doesNotMatch(svc.logs(), /hello/, 'typed text never logged');
     assert.match(svc.logs(), /brain \{"event":"step"/);
 

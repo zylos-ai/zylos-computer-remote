@@ -7,7 +7,7 @@ credentials off the Mac. Design source: `CU-Brain-proposal-zylos101` (approved),
 keeping the safety/evidence rules of `Computer-Use-Brain-v0.1`.
 
 Status: implemented and tested against fakes, the simulated Mac and a mock Core.
-Not yet run against a real Mac or a real Core 1.3 `infer`.
+Core 1.3 `infer` shape verified from a real sample; not yet run against a real Mac.
 
 ## Modules
 
@@ -143,20 +143,21 @@ node $C brain stop TASK_ID
 
 Without URL + model only the fast path works; other goals end `failed/model_unavailable`.
 
-### Assumed Core `infer` contract (Core 1.3.0, not yet verified)
+### Core `infer` contract (verified against a real Core 1.3.0 sample, 2026-12-26)
 
 ```
 POST {CORE_URL}/api/capabilities/v1/infer
 Authorization: Bearer <token>
-{"provider":"…","model":"…","effort":"…",
- "input":{"system":"…","messages":[{"role":"user","content":[{"type":"text","text":"…"},{"type":"image","mime_type":"image/png","data_base64":"…"}]}]},
- "output":{"format":"json"},"max_output_tokens":1024,"metadata":{"purpose":"computer_use_brain"}}
-200 → {"output":{"json":{…}}} | {"output":{"text":"…"}} | {"output_text":"…"} | {"result":{…same…}}
-429 (+Retry-After seconds) → backoff; 401/403 → model_unauthorized; 404/503 → model_unavailable
+{"provider":"core","model":"codex/…","effort":"low","system":"…",
+ "messages":[{"role":"user","content":[{"type":"text","text":"…"},{"type":"image_base64","media_type":"image/png","data":"…"}]}],
+ "response_format":"json","timeout_ms":60000}
+200 → {"ok":true,"text":"…","json":{…},"backend":"…","latency_ms":20045,"usage":{…}}
+ok:false → model_error; 429 (+Retry-After seconds) → backoff; 401/403 → model_unauthorized; 404/503 → model_unavailable
 ```
 
-All of this lives in `createCoreModel`/`extractInferOutput` (`model.js`); adjust there once the real
-schema is confirmed. Responses >64 KB or without output are treated as malformed (no dispatch).
+Sample latency was ~20 s for one tiny image, so keep `COMPUTER_REMOTE_BRAIN_TIMEOUT_MS` ≥ 45 s.
+Logic lives in `createCoreModel`/`extractInferOutput` (`model.js`). Responses >64 KB or without
+output are treated as malformed (no dispatch). The Remote→Core auth path is still to be verified on a real device.
 
 ## Logs and telemetry
 

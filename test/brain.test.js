@@ -429,7 +429,9 @@ test('Core infer adapter against a mock HTTP server', async () => {
     if (mode === '401') { res.writeHead(401); return res.end('{}'); }
     if (mode === 'garbage') { res.writeHead(200); return res.end('<html>'); }
     res.writeHead(200, { 'Content-Type': 'application/json' });
-    res.end(JSON.stringify(mode === 'json' ? { output: { json: HELLO_PLAN } } : { output: { text: JSON.stringify(HELLO_PLAN) } }));
+    // Core 1.3.0 real shape: {ok, text, json, backend, latency_ms, usage}
+    if (mode === 'notok') return res.end(JSON.stringify({ ok: false, error: 'x' }));
+    res.end(JSON.stringify(mode === 'json' ? { ok: true, text: JSON.stringify(HELLO_PLAN), json: HELLO_PLAN, backend: 'b', latency_ms: 20045 } : { ok: true, text: JSON.stringify(HELLO_PLAN) }));
   });
   await new Promise(r => server.listen(0, '127.0.0.1', r));
   const url = `http://127.0.0.1:${server.address().port}`;
@@ -443,9 +445,12 @@ test('Core infer adapter against a mock HTTP server', async () => {
     assert.equal(req.url, INFER_PATH);
     assert.equal(req.auth, 'Bearer tok');
     assert.equal(req.body.provider, 'prov'); assert.equal(req.body.model, 'vision-1'); assert.equal(req.body.effort, 'low');
-    assert.deepEqual(req.body.output, { format: 'json' });
-    assert.equal(req.body.input.messages[0].content[1].type, 'image');
-    assert.match(req.body.input.system, /ONE JSON object/);
+    assert.equal(req.body.response_format, 'json');
+    assert.equal(req.body.timeout_ms, cfg.timeoutMs);
+    assert.deepEqual(req.body.messages[0].content[1], { type: 'image_base64', media_type: 'image/png', data: 'eA==' });
+    assert.match(req.body.system, /ONE JSON object/);
+    mode = 'notok'; await assert.rejects(m.plan({ goal: 'g', elements_text: '', history: [] }), { code: 'model_error' });
+    mode = 'ok';
     mode = 'json'; assert.deepEqual(await m.plan({ goal: 'g', elements_text: '', history: [] }), HELLO_PLAN);
     mode = '429'; await assert.rejects(m.plan({ goal: 'g', elements_text: '', history: [] }), e => e.status === 429 && e.retryAfterMs === 2000);
     mode = '401'; await assert.rejects(m.plan({ goal: 'g', elements_text: '', history: [] }), { code: 'model_unauthorized' });
