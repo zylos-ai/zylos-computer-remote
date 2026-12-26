@@ -39,9 +39,13 @@ export function createLaneDevice({ execute, device, target, now = Date.now }) {
     const r = await run([{ type: 'get_window', bundle_id: target.bundle_id, ...(Number.isInteger(target.window_id) ? { window_id: target.window_id } : {}),
       ...(Number.isInteger(target.pid) ? { pid: target.pid } : {}) }]);
     const h = r.body?.window_handle;
+    const identity = h?.target ?? h;
     if (r.status_code !== 200 || r.body?.status !== 'ok' || typeof h?.handle !== 'string') throw fail(`bind_failed:${r.body?.error?.code || r.body?.error || r.status_code}`);
-    if (target.pid !== undefined && h.pid !== undefined && h.pid !== target.pid) throw fail('window_changed');
-    handle = h.handle; handleInfo = { pid: h.pid, window_id: h.window_id };
+    if (identity.bundle_id !== target.bundle_id) throw fail('window_changed');
+    for (const key of ['pid', 'window_id']) {
+      if (target[key] !== undefined && identity[key] !== target[key]) throw fail('window_changed');
+    }
+    handle = h.handle; handleInfo = { pid: identity.pid, window_id: identity.window_id };
     return handle;
   }
 
@@ -57,7 +61,10 @@ export function createLaneDevice({ execute, device, target, now = Date.now }) {
     const h = await bind();
     const r = await run([{ type: 'observe_window', handle: h }]);
     if (r.status_code !== 200 || r.body?.status !== 'ok') { if (r.body?.error?.code === 'stale_handle') handle = null; throw fail(`observe_window_failed:${r.body?.error?.code || r.body?.error || r.status_code}`); }
-    return r.body.observation || {};
+    const observation = r.body.observation || {};
+    if (observation.target && (observation.target.window_id !== handleInfo.window_id ||
+        observation.target.pid !== handleInfo.pid || observation.target.bundle_id !== target.bundle_id)) throw fail('window_changed');
+    return observation;
   }
 
   return {
@@ -82,7 +89,7 @@ export function createLaneDevice({ execute, device, target, now = Date.now }) {
       return obs;
     },
 
-    async act(step) {
+    async act(step, obs, signal) {
       if (step.kind === 'element') {
         const a = step.op === 'press' ? { type: 'click', element: step.element, snapshot_id: step.snapshot_id }
           : step.op === 'type' ? { type: 'type', element: step.element, snapshot_id: step.snapshot_id, text: step.text }
@@ -111,6 +118,7 @@ export function createLaneDevice({ execute, device, target, now = Date.now }) {
       const action = step.kind === 'key' ? { type: 'press', key: step.key }
         : step.op === 'click' ? { type: 'click', x: point.x, y: point.y }
           : { type: 'scroll', x: point.x, y: point.y, delta_x: step.delta_x, delta_y: step.delta_y };
+      if (signal?.aborted) return { delivery: 'not_sent', error_code: 'stopped_by_user' };
       const r = await run([{ type: 'act_window', handle, observation_id: observationId, action }]);
       return classifyReceipt(r);
     },

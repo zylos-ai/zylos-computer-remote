@@ -21,7 +21,7 @@ function simApp(device) {
     const a = req.actions[0];
     if (a.type === 'ax_snapshot') return { status: 'ok', executed: 1, ax_snapshot: snapshot() };
     if (a.type === 'ax_type') { state.value += a.text; return { status: 'ok', executed: 1, post_ax_snapshot: snapshot() }; }
-    if (a.type === 'get_window') return { status: 'ok', executed: 1, window_handle: { handle: 'wh-1', bundle_id: APP, pid: 42, window_id: 7 } };
+    if (a.type === 'get_window') return { status: 'ok', executed: 1, window_handle: { handle: 'wh-1', target: { bundle_id: APP, pid: 42, window_id: 7 } } };
     if (a.type === 'observe_window') return { status: 'ok', executed: 1, observation: { observation_id: `ob-${++state.obs}`, visual_actionable: true } };
     if (a.type === 'act_window') { state.pressed.push(a.action); return { status: 'ok', executed: 1 }; }
     return { status: 'error', executed: 0, error: { code: 'bad_request' } };
@@ -136,4 +136,24 @@ test('brain e2e: without a configured model only the fast path runs; others fail
     device.close();
     await svc.stop();
   }
+});
+
+test('Stop during the final window observation prevents key dispatch', async () => {
+  const { BrainTask } = await import('../src/lib/brain/task.js');
+  const { createLaneDevice } = await import('../src/lib/brain/lane-device.js');
+  const target = { bundle_id: APP, pid: 42, window_id: 7 };
+  const mock = {};
+  const state = simApp(mock);
+  let task, stopping;
+  const execute = async ({ params }) => {
+    if (params.actions[0].type === 'observe_window') stopping = task.stop();
+    return { status_code: 200, body: mock.respond(params) };
+  };
+  const device = createLaneDevice({ execute, device: 'mock', target });
+  task = new BrainTask({ id: 'stop-test', goal: 'press escape', target, deviceId: 'mock', device });
+  const result = await task.start();
+  await stopping;
+  assert.equal(result.state, 'cancelled');
+  assert.equal(result.counters.dispatched, 0);
+  assert.deepEqual(state.pressed, []);
 });

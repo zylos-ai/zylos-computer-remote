@@ -402,7 +402,7 @@ export class BrainTask {
       const step = this.toDeviceStep(a, cur, resolved);
       const t0 = this.now();
       let receipt;
-      try { receipt = await this.device.act(step, cur); }
+      try { receipt = await this.device.act(step, cur, this.signal); }
       catch { receipt = { delivery: 'unknown', error_code: 'device_error' }; }
       entry.timings_ms.dispatch = this.now() - t0;
       entry.delivery = receipt?.delivery || 'unknown';
@@ -410,6 +410,10 @@ export class BrainTask {
       if (receipt?.call_id) entry.call_id = receipt.call_id;
       if (step.kind === 'pointer' && step.observation_id) cur.consumed = true;
       if (entry.delivery === 'delivered') { this.dispatched++; delivered++; }
+      if (entry.delivery === 'not_sent' && this.signal.aborted) {
+        this.record(entry);
+        this.checkStop();
+      }
       if (entry.delivery === 'unknown') { this.record(entry); throw new Stop('blocked', 'receipt_unconfirmed'); }
       if (entry.delivery === 'stale') {
         this.record(entry);
