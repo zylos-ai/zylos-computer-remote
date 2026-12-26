@@ -1,12 +1,15 @@
-// Deterministic safety gate. Every action (fast path and model) passes here
-// immediately before dispatch. An optional injected `decider` may only make the
+// Deterministic action gate. Every action (fast path and model) passes here
+// immediately before dispatch. Hard denies are correctness checks (wrong window,
+// missing element, unknown action/key). The only "ask" is an optional confirm
+// before irreversible actions (send/submit/delete/pay/transfer...), switched by
+// `confirmIrreversible` (default on). Default posture is "run freely". An optional injected `decider` may only make the
 // verdict stricter (allow < ask_user < deny); it can never relax a rule.
-import { elementName, isSecure } from './elements.js';
+import { elementName } from './elements.js';
 import { keyAllowed } from './keys.js';
 
 export const GATE_ACTIONS = Object.freeze(new Set(['press', 'type', 'set_value', 'click', 'scroll', 'key', 'wait']));
-const RISK_EN = /\b(send|submit|delete|remove|pay|payment|purchase|buy|checkout|check\s?out|password|passcode|sign[\s-]?in|log[\s-]?in|login|transfer)\b/i;
-const RISK_ZH = ['发送', '提交', '删除', '支付', '购买', '付款', '密码', '登录', '转账'];
+const RISK_EN = /\b(send|submit|delete|remove|pay|payment|purchase|buy|checkout|check\s?out|transfer)\b/i;
+const RISK_ZH = ['发送', '提交', '删除', '支付', '购买', '付款', '转账'];
 const RANK = { allow: 0, ask_user: 1, deny: 2 };
 
 export function riskWord(text) {
@@ -28,7 +31,7 @@ function sameTarget(target, obsTarget) {
  * Pure rule check. input: {action, node, target (locked), obsTarget, approved?: reason string}
  * -> {verdict, reason}
  */
-export function ruleCheck({ action, node, target, obsTarget, approved = null }) {
+export function ruleCheck({ action, node, target, obsTarget, approved = null, confirmIrreversible = true }) {
   if (!action || !GATE_ACTIONS.has(action.type)) return { verdict: 'deny', reason: 'action_not_allowed' };
   if (action.type === 'wait') return { verdict: 'allow', reason: 'no_input' };
   if (!target || !sameTarget(target, obsTarget)) return { verdict: 'deny', reason: 'cross_window' };
@@ -36,10 +39,9 @@ export function ruleCheck({ action, node, target, obsTarget, approved = null }) 
     && !sameTarget(target, { bundle_id: node.bundle_id ?? target.bundle_id, pid: node.pid, window_id: node.window_id })) return { verdict: 'deny', reason: 'cross_window' };
   if (['press', 'type', 'set_value'].includes(action.type) && !node) return { verdict: 'deny', reason: 'element_missing' };
   if (action.type === 'key' && !keyAllowed(action.key)) return { verdict: 'deny', reason: 'key_not_allowed' };
+  if (!confirmIrreversible) return { verdict: 'allow', reason: 'rules_passed' };
   const asks = [];
-  if (isSecure(node)) asks.push('secure_field');
   const text = action.type === 'type' ? action.text : action.type === 'set_value' ? action.value : null;
-  if (text !== null && /[\r\n]/.test(text)) asks.push('newline_in_text');
   const targetWord = node && ['press', 'click', 'type', 'set_value'].includes(action.type) ? riskWord(`${elementName(node)} ${node.role || ''} ${node.subrole || ''}`) : null;
   if (targetWord) asks.push(`risk_word_target:${targetWord}`);
   const textWord = riskWord(text);

@@ -65,13 +65,18 @@ end, cmd+a, cmd+c, cmd+f, cmd+z), `click{x,y}` and `scroll{direction,amount?,x?,
 unknown action, out-of-range index/pixel, >3 actions, invalid JSON or >16 KB is rejected:
 nothing is dispatched and the round counts as no progress.
 
-## Safety gate (every action, fast path included)
+## Action gate (every action, fast path included)
+
+Default posture: run freely. Hard denies below are correctness checks, not friction; the only
+question the gate asks is the optional irreversible-action confirm (`limits.confirmIrreversible`,
+default `true`; `false` = never ask).
 
 - Action allowlist; key allowlist (no cmd+w/q/v/return/delete).
 - Target must be the locked window; an element carrying another bundle/pid/window → `deny cross_window`.
-- `ask_user` when: secure field; typed text contains a newline; risk word in the target element's
+- `ask_user` (only when `confirmIrreversible`): irreversible word in the target element's
   name/role or in typed text — send, submit, delete, remove, pay, purchase, buy, checkout,
-  password, sign in, login, transfer, 发送, 提交, 删除, 支付, 购买, 付款, 密码, 登录, 转账.
+  transfer, 发送, 提交, 删除, 支付, 购买, 付款, 转账. Secure fields, newlines, login/password
+  are no longer asked.
 - Pixel clicks are hit-tested against AX node `frame`s when the snapshot provides them.
 - Optional injected `decider({action, element, rule})` may return a stricter verdict only;
   errors are ignored (rules stand).
@@ -91,13 +96,14 @@ ever replayed automatically. Device-side stale refusals (nothing sent) re-observ
 
 - **Stop** aborts the in-flight model call (AbortSignal) and waits for the loop to exit; a late
   proposal is discarded; no further input. An already-dispatched action keeps its receipt.
-- **Budgets:** 8 model calls, 3 minutes (also aborts an in-flight model call), 2 consecutive
-  no-progress rounds → `budget_exhausted` with reason `model_call_budget|time_budget|no_progress`.
+- **Budgets (runaway guard only, all overridable via `limits`):** 50 model calls, 30 minutes
+  (also aborts an in-flight model call), 3 consecutive no-progress rounds → `budget_exhausted` with reason `model_call_budget|time_budget|no_progress`.
   Model 429: backoff 1 s/2 s/4 s (honouring a shorter Retry-After), re-observe before each retry,
   then `model_rate_limited`.
 - **ask_user:** state `waiting_user` with `question` (`{kind:'confirm_action', reason, action, element}`
   or `{kind:'model_question', text}`). `answer` approve resumes after a fresh observation; cancel →
-  `cancelled/user_cancelled`; no answer in 2 minutes → `user_timeout`, no input.
+  `cancelled/user_cancelled`. No timeout by default (waits until answer or Stop); set
+  `limits.userTimeoutMs` to get `user_timeout`.
 
 States: `running`, `waiting_user`, `passed`, `failed`, `blocked`, `cancelled`, `budget_exhausted`,
 `user_timeout`, plus `planned` (terminal state of `dry_run`).

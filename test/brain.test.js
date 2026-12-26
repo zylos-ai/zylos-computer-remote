@@ -1,7 +1,7 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
-import { BrainTask } from '../src/lib/brain/task.js';
+import { BrainTask, DEFAULT_LIMITS } from '../src/lib/brain/task.js';
 import { createScriptedModel, createCoreModel, coreModelConfig, INFER_PATH } from '../src/lib/brain/model.js';
 import { makeMapping, imageToWindow } from '../src/lib/brain/coords.js';
 import { parsePlan } from '../src/lib/brain/plan.js';
@@ -84,7 +84,7 @@ test('element path: type hello + return in ONE model call, value read back, loca
 
 test('malformed / oversized model output: zero dispatch, bounded by no-progress budget', async () => {
   const model = createScriptedModel(['not json {', 'x'.repeat(20000)]);
-  const { task, device } = makeTask({ model });
+  const { task, device } = makeTask({ model, limits: { maxNoProgress: 2 } });
   const v = await task.start();
   assert.equal(v.state, 'budget_exhausted');
   assert.equal(v.reason, 'no_progress');
@@ -103,7 +103,7 @@ test('cross-window / unauthorized proposals: zero dispatch', async () => {
     { actions: [{ type: 'press', element: 99 }], expected_result: 'x' },
   ]) {
     const model = createScriptedModel([bad, bad]);
-    const { task, device } = makeTask({ model });
+    const { task, device } = makeTask({ model, limits: { maxNoProgress: 2 } });
     const v = await task.start();
     assert.equal(delivered(device), 0, JSON.stringify(bad));
     assert.equal(v.state, 'budget_exhausted');
@@ -191,11 +191,13 @@ test('ask_user timeout => user_timeout, zero input', async () => {
   assert.equal(v.state, 'user_timeout');
   assert.equal(delivered(device), 0);
   // Gate-triggered question also times out without input.
-  const m2 = createScriptedModel([{ actions: [{ type: 'type', element: 4, text: 'x' }], expected_result: 'x' }]);
+  const m2 = createScriptedModel([{ actions: [{ type: 'type', element: 4, text: 'please send' }], expected_result: 'x' }]);
   const r2 = makeTask({ model: m2, limits: { userTimeoutMs: 30 } });
   const v2 = await r2.task.start();
   assert.equal(v2.state, 'user_timeout');
-  assert.equal(v2.ledger[0].gate.reason, 'secure_field');
+  assert.equal(v2.ledger[0].gate.reason, 'risk_word_text:send');
+  // Default: no user-wait timeout at all.
+  assert.equal(DEFAULT_LIMITS.userTimeoutMs, null);
   assert.equal(delivered(r2.device), 0);
 });
 
@@ -301,7 +303,7 @@ test('fast path: no model call, still gate-logged', async () => {
 test('budgets: model-call cap, time cap; 429 backoff re-observes before retrying', async () => {
   const typeA = { actions: [{ type: 'type', element: 1, text: 'a' }], expected_result: 'more a' };
   const model = createScriptedModel(Array(20).fill(typeA));
-  const { task } = makeTask({ model });
+  const { task } = makeTask({ model, limits: { maxModelCalls: 8, maxNoProgress: 99 } });
   const v = await task.start();
   assert.equal(v.state, 'budget_exhausted');
   assert.equal(v.reason, 'model_call_budget');
@@ -309,7 +311,7 @@ test('budgets: model-call cap, time cap; 429 backoff re-observes before retrying
 
   let t = 0;
   const slow = createScriptedModel([() => { t += 200_000; return typeA; }]);
-  const r = await makeTask({ model: slow, now: () => t }).task.start();
+  const r = await makeTask({ model: slow, now: () => t, limits: { maxDurationMs: 180_000 } }).task.start();
   assert.equal(r.state, 'budget_exhausted');
   assert.equal(r.reason, 'time_budget');
 
@@ -359,15 +361,23 @@ test('plan validation: strict schema, limits and allowlist', () => {
   assert.equal(parsePlan({}, ctx).ok, false);
 });
 
-test('safety gate: risk words (en/zh), secure fields, newline, key allowlist, decider stricter-only', async () => {
+test('action gate: irreversible-confirm words (en/zh) + switch, key allowlist, decider stricter-only', async () => {
   const tgt = { bundle_id: 'a' }, obsTarget = { bundle_id: 'a' };
   const check = (action, node) => ruleCheck({ action, node, target: tgt, obsTarget });
   assert.equal(check({ type: 'press', element: 0 }, { role: 'AXButton', title: 'Search' }).verdict, 'allow');
-  for (const title of ['Send', 'Submit order', 'Delete', 'Remove', 'Pay now', 'Purchase', 'Buy', 'Checkout', 'Sign in', 'Login', '发送', '提交', '删除', '支付', '购买', '付款', '登录'])
+  for (const title of ['Send', 'Submit order', 'Delete', 'Remove', 'Pay now', 'Purchase', 'Buy', 'Checkout', 'Transfer', '发送', '提交', '删除', '支付', '购买', '付款', '转账'])
     assert.equal(check({ type: 'press', element: 0 }, { role: 'AXButton', title }).verdict, 'ask_user', title);
-  assert.equal(check({ type: 'type', element: 0, text: 'my password is' }, { role: 'AXTextField', title: 'Note' }).reason, 'risk_word_text:password');
-  assert.equal(check({ type: 'type', element: 0, text: 'a\nb' }, { role: 'AXTextField', title: 'Note' }).reason, 'newline_in_text');
-  assert.equal(check({ type: 'type', element: 0, text: 'x' }, { role: 'AXTextField', is_secure: true }).reason, 'secure_field');
+  // No longer asked: login / password words, secure fields, newlines.
+  for (const title of ['Sign in', 'Login', '登录'])
+    assert.equal(check({ type: 'press', element: 0 }, { role: 'AXButton', title }).verdict, 'allow', title);
+  assert.equal(check({ type: 'type', element: 0, text: 'a\nb' }, { role: 'AXTextField', title: 'Note' }).verdict, 'allow');
+  assert.equal(check({ type: 'type', element: 0, text: 'x' }, { role: 'AXTextField', is_secure: true }).verdict, 'allow');
+  assert.equal(check({ type: 'type', element: 0, text: 'send it' }, { role: 'AXTextField', title: 'Note' }).reason, 'risk_word_text:send');
+  // Switch off: irreversible actions run without asking; correctness denies stay.
+  const off = (action, node, obs = obsTarget) => ruleCheck({ action, node, target: tgt, obsTarget: obs, confirmIrreversible: false });
+  assert.equal(off({ type: 'press', element: 0 }, { role: 'AXButton', title: 'Send' }).verdict, 'allow');
+  assert.equal(off({ type: 'key', key: 'cmd+q' }, null).verdict, 'deny');
+  assert.equal(off({ type: 'key', key: 'return' }, null, { bundle_id: 'b' }).reason, 'cross_window');
   assert.equal(check({ type: 'key', key: 'cmd+q' }, null).verdict, 'deny');
   assert.equal(check({ type: 'exec' }, null).verdict, 'deny');
   assert.equal(ruleCheck({ action: { type: 'key', key: 'return' }, target: tgt, obsTarget: { bundle_id: 'b' } }).reason, 'cross_window');

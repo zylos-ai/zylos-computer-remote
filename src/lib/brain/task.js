@@ -17,8 +17,11 @@ import { stepCheck, goalCheck } from './verify.js';
 
 export const TASK_STATES = Object.freeze(['running', 'waiting_user', 'passed', 'failed', 'blocked', 'cancelled', 'budget_exhausted', 'user_timeout', 'planned']);
 export const TERMINAL_STATES = Object.freeze(new Set(['passed', 'failed', 'blocked', 'cancelled', 'budget_exhausted', 'user_timeout', 'planned']));
-export const DEFAULT_LIMITS = Object.freeze({ maxModelCalls: 8, maxDurationMs: 180_000, maxNoProgress: 2, userTimeoutMs: 120_000,
-  freshMs: 5_000, backoffMs: [1_000, 2_000, 4_000] });
+// Loose by default: model-call / duration caps are only a runaway guard, and
+// waiting for the user has no timeout (null) unless a caller sets one.
+// maxNoProgress stays: it stops a loop that keeps failing to change anything.
+export const DEFAULT_LIMITS = Object.freeze({ maxModelCalls: 50, maxDurationMs: 30 * 60_000, maxNoProgress: 3, userTimeoutMs: null,
+  freshMs: 5_000, backoffMs: [1_000, 2_000, 4_000], confirmIrreversible: true });
 // CGEvent wheel convention: positive = up. Confirm with Desktop (see docs/brain.md).
 export const SCROLL_LINE_POINTS = 40;
 const SCROLL_DOWN_SIGN = -1;
@@ -243,7 +246,7 @@ export class BrainTask {
   ruleOnly(a, obs) {
     try {
       const { node } = this.resolveTarget(a, obs);
-      return { ...ruleCheckSync(a, node, this.target, obs.target) };
+      return { ...ruleCheckSync(a, node, this.target, obs.target, this.limits.confirmIrreversible) };
     } catch (e) { return { verdict: 'deny', reason: e.code || 'invalid' }; }
   }
 
@@ -356,7 +359,7 @@ export class BrainTask {
         entry.gate = { verdict: 'refused', reason: e.code || 'invalid_target' }; entry.delivery = 'not_sent'; this.record(entry);
         return replan(`step ${i + 1} refused locally (${e.code}); nothing sent; remaining steps dropped`);
       }
-      let gate = await gateCheck({ action: a, node: resolved.node, target: this.target, obsTarget: cur.target, approved }, this.decider);
+      let gate = await gateCheck({ action: a, node: resolved.node, target: this.target, obsTarget: cur.target, approved, confirmIrreversible: this.limits.confirmIrreversible }, this.decider);
       entry.gate = gate;
       if (gate.verdict === 'deny') {
         this.record(entry);
@@ -373,7 +376,7 @@ export class BrainTask {
         approved = gate.reason;
         const again = { ...entry, gate: null, timings_ms: {} };
         resolved = this.resolveTarget(a, cur);
-        gate = await gateCheck({ action: a, node: resolved.node, target: this.target, obsTarget: cur.target, approved }, this.decider);
+        gate = await gateCheck({ action: a, node: resolved.node, target: this.target, obsTarget: cur.target, approved, confirmIrreversible: this.limits.confirmIrreversible }, this.decider);
         again.gate = gate;
         if (gate.verdict !== 'allow') { this.record(again); return { obs: cur, note: `step ${i + 1} still gated after approval (${gate.reason})`, progress: true, allDelivered: false }; }
         Object.assign(entry, again);
@@ -440,7 +443,8 @@ export class BrainTask {
     this.emit('waiting_user', { kind: question.kind, reason: question.reason ?? null });
     return new Promise((resolve, reject) => {
       const done = (fn) => { clearTimeout(timer); this.signal.removeEventListener('abort', onAbort); this.waiter = null; this.question = null; fn(); };
-      const timer = setTimeout(() => done(() => reject(new Stop('user_timeout', 'no_answer'))), this.limits.userTimeoutMs);
+      const ms = this.limits.userTimeoutMs;
+      const timer = Number.isFinite(ms) && ms > 0 ? setTimeout(() => done(() => reject(new Stop('user_timeout', 'no_answer'))), ms) : null;
       const onAbort = () => done(() => reject(new Stop('cancelled', 'stopped_by_user')));
       this.signal.addEventListener('abort', onAbort, { once: true });
       this.waiter = (ans) => done(() => {
@@ -452,4 +456,4 @@ export class BrainTask {
   }
 }
 
-function ruleCheckSync(a, node, target, obsTarget) { return ruleCheck({ action: a, node, target, obsTarget }); }
+function ruleCheckSync(a, node, target, obsTarget, confirmIrreversible = true) { return ruleCheck({ action: a, node, target, obsTarget, confirmIrreversible }); }
