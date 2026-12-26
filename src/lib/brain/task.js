@@ -24,7 +24,8 @@ export const DEFAULT_LIMITS = Object.freeze({ maxModelCalls: 50, maxDurationMs: 
   freshMs: 5_000, backoffMs: [1_000, 2_000, 4_000], confirmIrreversible: true });
 // CGEvent wheel convention: positive = up. Confirm with Desktop (see docs/brain.md).
 export const SCROLL_LINE_POINTS = 40;
-// act_window scroll (pixel unit): positive delta_y = content moves down the document; verified on a real Mac (TextEdit, 18ad239).
+// act_window scroll deltas are window logical points: positive delta_y scrolls down, positive delta_x scrolls right.
+// Verified on a real Mac (TextEdit, a17bc5d): down/up/right/left all moved the expected way.
 const SCROLL_DOWN_SIGN = 1;
 
 const isPixelAction = (a) => (a.type === 'click' || a.type === 'scroll') && a.x !== undefined;

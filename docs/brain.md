@@ -174,6 +174,9 @@ whether an image was sent. Brain dispatches also appear in the normal operation 
 - No image downscaling on the Remote side (no image library); `coords.js` already supports a
   downscaled image once one is produced.
 - Key/scroll actions need a fresh `observe_window` (one capture) per action to get an observation id.
+- Scroll convention (verified on a real Mac, TextEdit, a17bc5d): `act_window scroll` deltas are window
+  logical points; positive `delta_y` scrolls the document down, positive `delta_x` scrolls right.
+  One `amount` unit = 40 points (default 3 = 120 points; the up/down fast path uses 5 = 200 points).
 - Second-layer "fast judge" model and streaming plans are not implemented (proposal §9.6).
 
 ## Desktop follow-ups
@@ -190,7 +193,5 @@ Checked against what the Desktop already returns:
   relies on Mac ref validation plus bundle/pid checks for elements.
 - **`screenshot_options` (max_edge/JPEG) for `observe_window`**, so the model image can be
   downscaled (proposal: long edge 1280) without a Remote image library.
-- **Scroll direction convention** for `act_window scroll` (`delta_y` sign). The Brain assumes
-  CGEvent wheel convention (positive = up), defined once in `task.js`.
 - A cheap read-only key-target probe (focused element of the bound window) so `key` actions
   need no full capture per press.
