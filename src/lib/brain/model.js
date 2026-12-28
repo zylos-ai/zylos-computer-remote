@@ -58,8 +58,8 @@ export function coreModelConfig(env = process.env) {
   const timeout = Number(env.COMPUTER_REMOTE_BRAIN_TIMEOUT_MS || 60_000);
   return {
     socketPath: path.join(env.ZYLOS_DIR || path.join(os.homedir(), 'zylos'), 'sock', 'dashboard.sock'),
-    provider: env.COMPUTER_REMOTE_BRAIN_PROVIDER || null,
-    model, effort: env.COMPUTER_REMOTE_BRAIN_EFFORT || null, timeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : 60_000,
+    provider: env.COMPUTER_REMOTE_BRAIN_PROVIDER || 'core',
+    model, effort: env.COMPUTER_REMOTE_BRAIN_EFFORT || null, timeoutMs: Number.isSafeInteger(timeout) && timeout > 0 && timeout <= 60_000 ? timeout : 60_000,
   };
 }
 
@@ -109,14 +109,14 @@ function requestInference(socketPath, body, signal) {
 }
 
 /** Call the Core inference capability as the managed Computer Remote component. */
-export function createCoreModel({ socketPath, provider = null, model, effort = null, timeoutMs = 60_000 }) {
+export function createCoreModel({ socketPath, provider = 'core', model, effort = null, timeoutMs = 60_000 }) {
   if (!socketPath || !model) throw new Error('Core model needs a Dashboard socket path and model');
   return {
     describe: () => ({ kind: 'core_infer', provider, model, effort }),
     async plan(input, { signal } = {}) {
       const content = [{ type: 'text', text: buildUserText(input) }];
       if (input.image) content.push({ type: 'image_base64', media_type: input.image.mime || 'image/png', data: input.image.b64 });
-      const body = { ...(provider ? { provider } : {}), model, ...(effort ? { effort } : {}),
+      const body = { provider, model, ...(effort ? { effort } : {}),
         system: SYSTEM_PROMPT, messages: [{ role: 'user', content }],
         response_format: 'json', timeout_ms: timeoutMs };
       const timeout = AbortSignal.timeout(timeoutMs);

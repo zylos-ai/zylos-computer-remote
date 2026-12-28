@@ -463,6 +463,7 @@ test('Core infer adapter identifies the component over the Dashboard socket', as
   try {
     const cfg = coreModelConfig({ ZYLOS_DIR: root, COMPUTER_REMOTE_BRAIN_MODEL: 'vision-1', COMPUTER_REMOTE_BRAIN_PROVIDER: 'prov', COMPUTER_REMOTE_BRAIN_EFFORT: 'low' });
     assert.equal(coreModelConfig({}), null);
+    assert.equal(coreModelConfig({ ZYLOS_DIR: root, COMPUTER_REMOTE_BRAIN_MODEL: 'codex/gpt-6.3-astra' }).provider, 'core');
     const m = createCoreModel(cfg);
     const out = await m.plan({ goal: 'g', elements_text: '[1] TextField "Message"', image: { mime: 'image/png', b64: 'eA==' }, history: [], expected: null });
     assert.deepEqual(JSON.parse(out), HELLO_PLAN);

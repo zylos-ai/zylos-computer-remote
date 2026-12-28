@@ -135,9 +135,9 @@ node $C brain stop TASK_ID
 | Env | Meaning |
 |---|---|
 | `COMPUTER_REMOTE_BRAIN_MODEL` | model id. Required for model use |
-| `COMPUTER_REMOTE_BRAIN_PROVIDER` | provider id (optional) |
+| `COMPUTER_REMOTE_BRAIN_PROVIDER` | provider id (default `core`) |
 | `COMPUTER_REMOTE_BRAIN_EFFORT` | effort value the model requires (optional) |
-| `COMPUTER_REMOTE_BRAIN_TIMEOUT_MS` | per-call timeout in milliseconds (default 60000) |
+| `COMPUTER_REMOTE_BRAIN_TIMEOUT_MS` | per-call timeout in milliseconds (1–60000, default 60000) |
 | `COMPUTER_REMOTE_BRAIN_USER_TIMEOUT_MS` | optional ask-user timeout in milliseconds (unset by default) |
 
 Without a model, only the fast path works. Other goals end `failed/model_unavailable`.

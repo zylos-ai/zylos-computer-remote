@@ -88,6 +88,7 @@ test('brain e2e: one Core infer call types hello + return through the real gatew
     assert.equal(core.seen.length, 2);
     assert.equal(core.seen[1].url, INFER_PATH);
     assert.equal(core.seen[1].component, 'computer-remote');
+    assert.equal(core.seen[1].body.provider, 'core');
     assert.equal(core.seen[1].body.model, 'fixture-vision');
     assert.equal(core.seen[1].body.messages[0].content.length, 1, 'elements-only: no image sent');
     assert.doesNotMatch(svc.logs(), /hello/, 'typed text never logged');
