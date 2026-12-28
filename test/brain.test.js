@@ -243,12 +243,13 @@ test('approval to activate a focused control does not authorize a different cont
 });
 
 test('pixel approval clicks once on matching fresh evidence and never on changed evidence', async t => {
-  for (const change of ['unchanged', 'image', 'other node', 'frame', 'missing image', 'reused id', 'window', 'stop']) {
+  for (const change of ['unchanged', 'image', 'other node', 'swapped buttons', 'mapping', 'frame', 'missing image', 'reused id', 'window', 'stop']) {
     await t.test(change, async () => {
       const device = new FakeDevice({
         nodes: [
           { ref: 'ax:1:0', parent_ref: 'ax:1:root', role: 'AXButton', title: 'Delete', frame: { x: 5, y: 5, width: 30, height: 30 } },
           { role: 'AXStaticText', value: 'Item A' },
+          { role: 'AXButton', title: 'Archive', frame: { x: 45, y: 5, width: 30, height: 30 } },
         ],
         image: { width: 200, height: 100 },
       });
@@ -268,6 +269,11 @@ test('pixel approval clicks once on matching fresh evidence and never on changed
         if (change === 'unchanged') device.nodes[0].parent_ref = 'ax:2:root';
         if (change === 'image') device.image.b64 = 'eQ==';
         if (change === 'other node') device.nodes[1].value = 'Item B';
+        if (change === 'swapped buttons') {
+          device.nodes[0].title = 'Archive';
+          device.nodes[2].title = 'Delete';
+        }
+        if (change === 'mapping') device.image.scale = 2;
         if (change === 'frame') device.nodes[0].frame.x = 6;
         if (change === 'missing image') device.image = null;
         if (change === 'reused id') device.snap--;
