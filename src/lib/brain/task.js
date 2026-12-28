@@ -30,13 +30,22 @@ const SCROLL_DOWN_SIGN = 1;
 
 const isPixelAction = (a) => (a.type === 'click' || a.type === 'scroll') && a.x !== undefined;
 
-function samePixelObservation(previous, fresh) {
+function samePixelEvidence(previous, fresh) {
   return !!previous.image && !!fresh.image && !!fresh.observation_id &&
-    previous.image.b64 === fresh.image.b64 && previous.image.mime === fresh.image.mime &&
-    previous.image.width === fresh.image.width && previous.image.height === fresh.image.height &&
     !!previous.mapping && !!fresh.mapping &&
-    Object.keys(previous.mapping).every(key => previous.mapping[key] === fresh.mapping[key]) &&
+    isDeepStrictEqual(previous.mapping, fresh.mapping) &&
     diffAx(previous.nodes, fresh.nodes).unchanged;
+}
+
+function samePixelObservation(previous, fresh) {
+  return samePixelEvidence(previous, fresh) &&
+    previous.image.b64 === fresh.image.b64 && previous.image.mime === fresh.image.mime &&
+    previous.image.width === fresh.image.width && previous.image.height === fresh.image.height;
+}
+
+function samePixelTarget(previous, fresh) {
+  return sameElement(previous, fresh) && isDeepStrictEqual(previous.frame, fresh.frame) &&
+    ['bundle_id', 'pid', 'window_id', 'cg_window_id'].every(key => previous[key] === fresh[key]);
 }
 class Stop extends Error { constructor(state, reason, extra = {}) { super(reason); this.state = state; this.reason = reason; this.extra = extra; } }
 const abortError = () => Object.assign(new Error('aborted'), { name: 'AbortError' });
@@ -413,20 +422,14 @@ export class BrainTask {
         const approvedNode = resolved.node;
         const beforeApproval = cur;
         cur = await this.observe(pixel, round);
-        if (pixel && (cur.observation_id === beforeApproval.observation_id || !samePixelObservation(beforeApproval, cur))) {
+        if (pixel && (cur.observation_id === beforeApproval.observation_id || !samePixelEvidence(beforeApproval, cur))) {
           return replan('the screenshot evidence changed or could not be refreshed after confirmation (nothing sent)');
         }
         if (a.element !== undefined && !sameElement(planNode, cur.nodes[a.element])) return { obs: cur, note: `user approved step ${i + 1} but the element changed; nothing sent`, progress: true, allDelivered: false };
         const again = { ...entry, gate: null, timings_ms: {} };
         resolved = this.resolveTarget(a, cur);
-        if (pixel) {
-          // AX refs are scoped to a snapshot. Compare the remaining target evidence,
-          // including its frame and window identity, before honoring approval.
-          const { ref: approvedRef, ...approvedEvidence } = approvedNode;
-          const { ref: freshRef, ...freshEvidence } = resolved.node ?? {};
-          if (!isDeepStrictEqual(approvedEvidence, freshEvidence)) {
-            return replan('the pixel target changed after confirmation (nothing sent)');
-          }
+        if (pixel && !samePixelTarget(approvedNode, resolved.node)) {
+          return replan('the pixel target changed after confirmation (nothing sent)');
         }
         if (activatesFocusedControl(a) && !sameElement(approvedNode, resolved.node)) {
           return replan('the focused control changed after confirmation (nothing sent)');
