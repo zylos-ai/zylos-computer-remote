@@ -79,7 +79,7 @@ The gate confirms irreversible actions and refuses actions outside the locked wi
 - `ask_user`: irreversible word in the target element's name/role or in typed text — send, submit, delete, remove, pay, purchase, buy, checkout,
   transfer, 发送, 提交, 删除, 支付, 购买, 付款, 转账. Secure fields, newlines, login/password
   are no longer asked.
-- Pixel clicks are hit-tested against AX node `frame`s when the snapshot provides them.
+- Pixel clicks are hit-tested against AX node `frame`s when the snapshot provides them. After confirmation, a click requires a fresh observation ID and matching screenshot, mapping, AX evidence and hit-tested target. Changed evidence requires replanning without the previous approval.
 - Return and Space check the focused element before dispatch, including on the fast path.
 - On approve, the Brain re-observes, re-checks the same element, and runs **only** that step
   with only that reason waived; then returns to planning.

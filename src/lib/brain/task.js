@@ -7,6 +7,7 @@
 // a new dialog appeared, or all steps ran but the goal is not verified.
 // Evidence is kept as three separate facts per step: delivered / changed /
 // goal_verified. "changed" never implies done. Unknown receipts block (no replay).
+import { isDeepStrictEqual } from 'node:util';
 import { diffAx, renderAxCompact } from '../compact-observe.js';
 import { matchFastPath } from './fast-path.js';
 import { parsePlan } from './plan.js';
@@ -408,14 +409,25 @@ export class BrainTask {
         this.record(entry);
         const ans = await this.waitUser({ kind: 'confirm_action', reason: gate.reason, action: actionSummary(a), element: resolved.node ? { role: resolved.node.role, name: elementName(resolved.node) } : null });
         if (ans.decision !== 'approve') throw new Stop('cancelled', 'user_cancelled');
-        // Re-observe first; execute only if the very same element is still there.
-        cur = await this.observe(false, round);
-        if (a.element !== undefined && !sameElement(planNode, cur.nodes[a.element])) return { obs: cur, note: `user approved step ${i + 1} but the element changed; nothing sent`, progress: true, allDelivered: false };
-        if (pixel) return { obs: await this.observe(true, round), note: `user approved step ${i + 1}; pixel actions need a new plan on a fresh screenshot`, progress: true, allDelivered: false };
         const approved = gate.reason;
         const approvedNode = resolved.node;
+        const beforeApproval = cur;
+        cur = await this.observe(pixel, round);
+        if (pixel && (cur.observation_id === beforeApproval.observation_id || !samePixelObservation(beforeApproval, cur))) {
+          return replan('the screenshot evidence changed or could not be refreshed after confirmation (nothing sent)');
+        }
+        if (a.element !== undefined && !sameElement(planNode, cur.nodes[a.element])) return { obs: cur, note: `user approved step ${i + 1} but the element changed; nothing sent`, progress: true, allDelivered: false };
         const again = { ...entry, gate: null, timings_ms: {} };
         resolved = this.resolveTarget(a, cur);
+        if (pixel) {
+          // AX refs are scoped to a snapshot. Compare the remaining target evidence,
+          // including its frame and window identity, before honoring approval.
+          const { ref: approvedRef, ...approvedEvidence } = approvedNode;
+          const { ref: freshRef, ...freshEvidence } = resolved.node ?? {};
+          if (!isDeepStrictEqual(approvedEvidence, freshEvidence)) {
+            return replan('the pixel target changed after confirmation (nothing sent)');
+          }
+        }
         if (activatesFocusedControl(a) && !sameElement(approvedNode, resolved.node)) {
           return replan('the focused control changed after confirmation (nothing sent)');
         }

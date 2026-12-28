@@ -10,7 +10,7 @@ import { makeMapping, imageToWindow } from '../src/lib/brain/coords.js';
 import { parsePlan } from '../src/lib/brain/plan.js';
 import { ruleCheck, riskWord } from '../src/lib/brain/gate.js';
 import { matchFastPath } from '../src/lib/brain/fast-path.js';
-import { classifyReceipt } from '../src/lib/brain/lane-device.js';
+import { classifyReceipt, createLaneDevice } from '../src/lib/brain/lane-device.js';
 import { createBrainService } from '../src/lib/brain/service.js';
 
 const TARGET = { bundle_id: 'test.app' };
@@ -240,6 +240,78 @@ test('approval to activate a focused control does not authorize a different cont
   } finally {
     await task.stop();
   }
+});
+
+test('pixel approval clicks once on matching fresh evidence and never on changed evidence', async t => {
+  for (const change of ['unchanged', 'image', 'frame', 'missing image', 'reused id', 'window', 'stop']) {
+    await t.test(change, async () => {
+      const device = new FakeDevice({
+        nodes: [{ ref: 'ax:1:0', role: 'AXButton', title: 'Delete', frame: { x: 5, y: 5, width: 30, height: 30 } }],
+        image: { width: 200, height: 100 },
+      });
+      const model = createScriptedModel([
+        { need_image: true },
+        { actions: [{ type: 'click', x: 10, y: 10 }, { type: 'key', key: 'escape' }], expected_result: 'item removed' },
+        { done: true },
+      ]);
+      const { task } = makeTask({ device, model, goal: 'remove the selected fixture item' });
+      const done = task.start();
+      try {
+        await until(() => task.state !== 'running');
+        assert.equal(task.state, 'waiting_user');
+        assert.equal(task.view().question.reason, 'risk_word_target:delete');
+        assert.equal(delivered(device), 0);
+        device.nodes[0].ref = 'ax:2:0';
+        if (change === 'image') device.image.b64 = 'eQ==';
+        if (change === 'frame') device.nodes[0].frame.x = 6;
+        if (change === 'missing image') device.image = null;
+        if (change === 'reused id') device.snap--;
+        if (change === 'window') device.target.window_id++;
+        if (change === 'stop') {
+          const observe = device.observe.bind(device);
+          device.observe = async options => {
+            void task.stop();
+            return observe(options);
+          };
+        }
+        task.answer({ decision: 'approve' });
+        const result = await done;
+        if (change === 'unchanged') {
+          assert.deepEqual(device.acts, [{ kind: 'pointer', op: 'click', x: 10, y: 10, observation_id: 'obs-3' }]);
+          assert.equal(result.ledger.at(-1).gate.reason, 'approved:risk_word_target:delete');
+          assert.equal(result.ledger.at(-1).delivery, 'delivered');
+        } else {
+          assert.equal(delivered(device), 0);
+          if (change === 'window') assert.equal(result.reason, 'window_changed');
+          else if (change === 'stop') assert.equal(result.state, 'cancelled');
+          else assert.match(model.calls[2].expected, /after confirmation \(nothing sent\)/);
+        }
+      } finally {
+        await task.stop();
+      }
+    });
+  }
+});
+
+test('the lane distinguishes an AX snapshot id from an explicit CGWindowID mismatch', async () => {
+  const target = { bundle_id: TARGET.bundle_id, pid: 42, window_id: 7 };
+  const actions = [];
+  let cgWindowId = 7;
+  const device = createLaneDevice({ device: 'fixture', target, execute: async ({ params }) => {
+    const [{ type }] = params.actions;
+    actions.push(type);
+    const response = type === 'get_window' ? { window_handle: { handle: 'wh-1', target } } : {
+      ax_snapshot: { target: { ...target, window_id: 'axw:42:0', cg_window_id: cgWindowId }, nodes: baseNodes() },
+    };
+    return { status_code: 200, body: { ...response, status: 'ok' } };
+  } });
+  assert.equal((await device.observe({ image: false })).target.window_id, 7);
+  cgWindowId = 8;
+  const { task } = makeTask({ device, model: createScriptedModel([HELLO_PLAN]) });
+  const result = await task.start();
+  assert.equal(result.state, 'blocked');
+  assert.equal(result.reason, 'observe_failed:window_changed');
+  assert.deepEqual(actions, ['ax_snapshot', 'get_window', 'ax_snapshot']);
 });
 
 test('unavailable screenshots are reported to the model and consume the no-progress budget', async () => {
