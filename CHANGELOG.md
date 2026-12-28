@@ -2,6 +2,7 @@
 
 ## [Unreleased]
 
+- Add goal-level `brain` task routes and CLI commands. The component uses Core inference with the automatically granted `infer.use` permission. Set `COMPUTER_REMOTE_BRAIN_MODEL` to enable model tasks (see [docs/brain.md](docs/brain.md)). On macOS, model tasks require a Core version with [zylos-core#2396](https://github.com/zylos-ai/zylos-core/pull/2396).
 - Report app stream screenshot provenance and bounded post-action capture errors alongside input receipts.
 
 ## [0.1.10]

@@ -28,6 +28,10 @@
  *   computer.js files pull PATH --root ID --output PATH [--device ID]
  *   computer.js files push SOURCE --root ID --path RELATIVE_PATH [--device ID]
  *   computer.js unpair <device_id>
+ *   computer.js brain start --goal TEXT --app BUNDLE [--window CGWINDOWID] [--dry-run] [--wait] [--device ID]
+ *   computer.js brain status TASK_ID [--wait]     Computer Use Brain task state + evidence ledger
+ *   computer.js brain stop TASK_ID                stop: no further input; dispatched input keeps its receipt
+ *   computer.js brain answer TASK_ID approve|cancel [--note TEXT]
  *
  *   --timing [--timing-workflow UUID]             add safe CLI phase measurements
  *   timing-summary                                summarize timing-only NDJSON on stdin
@@ -126,6 +130,11 @@ export function parseArgs(argv) {
     else if (a === '--call') opts.callId = argv[++i];
     else if (a === '--id') opts.id = argv[++i];
     else if (a === '--hint') opts.hint = argv[++i];
+    else if (a === '--goal') opts.goal = argv[++i];
+    else if (a === '--window') opts.window = argv[++i];
+    else if (a === '--note') opts.note = argv[++i];
+    else if (a === '--dry-run') opts.dryRun = true;
+    else if (a === '--wait') opts.wait = true;
     else if (a === '--timing') opts.timing = true;
     else if (a === '--timing-workflow') { opts.timingWorkflow = argv[++i] ?? ''; }
     else if (a === '--no-screenshot') opts.noShot = true;
@@ -205,7 +214,45 @@ export function execParams(opts) {
   return request;
 }
 
+const BRAIN_SETTLED = new Set(['waiting_user', 'passed', 'failed', 'blocked', 'cancelled', 'budget_exhausted', 'user_timeout', 'planned']);
+async function brainWait(id, deadlineMs = 200_000) {
+  const end = Date.now() + deadlineMs;
+  for (;;) {
+    const v = await call('GET', `/v1/brain/tasks/${encodeURIComponent(id)}`);
+    if (BRAIN_SETTLED.has(v.state) || Date.now() > end) return v;
+    await new Promise(r => setTimeout(r, 250));
+  }
+}
+
+export function brainRequest(o) {
+  const sub = o._[1];
+  const id = o._[2];
+  if (sub === 'start') {
+    if (typeof o.goal !== 'string' || !o.goal.trim()) throw Object.assign(new Error('brain start needs --goal TEXT'), { status: 400 });
+    if (typeof o.app !== 'string' || !o.app) throw Object.assign(new Error('brain start needs --app BUNDLE'), { status: 400 });
+    const win = o.window === undefined ? undefined : Number(o.window);
+    if (win !== undefined && !(Number.isInteger(win) && win > 0)) throw Object.assign(new Error('--window must be a positive CGWindowID'), { status: 400 });
+    return { method: 'POST', route: '/v1/brain/tasks', body: { ...(o.device ? { device: o.device } : {}), goal: o.goal, target_app: o.app,
+      ...(win !== undefined ? { target_window: win } : {}), mode: o.dryRun ? 'dry_run' : 'background' } };
+  }
+  if (!id || !/^[A-Za-z0-9-]{1,64}$/.test(id)) throw Object.assign(new Error('brain status|stop|answer needs a TASK_ID'), { status: 400 });
+  const base = `/v1/brain/tasks/${id}`;
+  if (sub === 'status') return { method: 'GET', route: base };
+  if (sub === 'stop') return { method: 'POST', route: `${base}/stop`, body: {} };
+  if (sub === 'answer') {
+    const decision = o._[3];
+    if (!['approve', 'cancel'].includes(decision)) throw Object.assign(new Error('brain answer TASK_ID approve|cancel [--note TEXT]'), { status: 400 });
+    return { method: 'POST', route: `${base}/answer`, body: { decision, ...(o.note !== undefined ? { note: o.note } : {}) } };
+  }
+  throw Object.assign(new Error('Use brain start|status|stop|answer'), { status: 400 });
+}
+
 const COMMANDS = {
+  brain: async (o) => {
+    const r = brainRequest(o);
+    const v = await call(r.method, r.route, r.body);
+    return o.wait && (o._[1] === 'start' || o._[1] === 'status') ? brainWait(v.task_id) : v;
+  },
   exec: async opts => {
     const data = await call('POST', '/v1/exec', execParams(opts));
     return { device_id: data.device_id, status_code: data.status_code, ...data.body, ok: data.status_code === 200 && data.body?.status === 'ok' };
