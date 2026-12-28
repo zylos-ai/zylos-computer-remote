@@ -79,7 +79,7 @@ The gate confirms irreversible actions and refuses actions outside the locked wi
 - `ask_user`: irreversible word in the target element's name/role or in typed text — send, submit, delete, remove, pay, purchase, buy, checkout,
   transfer, 发送, 提交, 删除, 支付, 购买, 付款, 转账. Secure fields, newlines, login/password
   are no longer asked.
-- Pixel clicks are hit-tested against AX node `frame`s when the snapshot provides them. After confirmation, a click requires a fresh observation ID and matching coordinate mapping, AX tree evidence and hit-tested target identity and frame. A redraw alone does not invalidate approval. Changed target or AX evidence requires replanning without the previous approval.
+- Pixel clicks are hit-tested against AX node `frame`s when the snapshot provides them. After confirmation, a click requires a fresh observation ID, matching coordinate mapping, no change in the AX diff, and the same hit-tested target identity and frame. A redraw alone does not invalidate approval. Changed target or AX evidence requires replanning without the previous approval.
 - Return and Space check the focused element before dispatch, including on the fast path.
 - On approve, the Brain re-observes, re-checks the same element, and runs **only** that step
   with only that reason waived; then returns to planning.
@@ -176,7 +176,7 @@ whether an image was sent. Brain dispatches also appear in the normal operation 
 - Return/Enter is allowed (fast path and plans); in chat apps it may send. The gate only catches
   risk words on the focused element, not app semantics of Return.
 - Pixel risk checks need AX frames; without them a pixel click is gated by rules only.
-- When the AX snapshot is truncated (`complete: false`), Brain checks only the returned nodes after approval, so changes outside the snapshot can go undetected. If the target control, coordinate mapping and returned nodes still match, Brain sends the approved click.
+- When the AX snapshot is truncated (`complete: false`), Brain checks only the returned nodes after approval, so changes outside the snapshot can go undetected. If the target control and coordinate mapping match and the AX diff of the returned nodes shows no change, Brain sends the approved click.
 - No image downscaling on the Remote side (no image library); `coords.js` already supports a
   downscaled image once one is produced.
 - Key/scroll actions need a fresh `observe_window` (one capture) per action to get an observation id.
