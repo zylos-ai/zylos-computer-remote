@@ -143,7 +143,8 @@ node $C brain stop TASK_ID
 Without a model, only the fast path works. Other goals end `failed/model_unavailable`.
 The service uses `$ZYLOS_DIR/sock/dashboard.sock` (default
 `~/zylos/sock/dashboard.sock`) and the managed `computer-remote` component
-identity. The owner grants `infer.use` through Core's component access settings.
+identity. Core grants `infer.use` automatically when the host component declares it in
+`SKILL.md`. Owner approval is required only for a quota increase.
 On macOS, install a Core release with the host identity fix from Core PR #2396
 before enabling model tasks.
 

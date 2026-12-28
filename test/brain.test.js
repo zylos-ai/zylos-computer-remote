@@ -145,21 +145,22 @@ test('stale observation: a pixel action after its observation was consumed is re
 });
 
 test('slow pixel plans use a fresh id only if the image and AX still match', async () => {
-  for (const changes of [false, true]) {
+  for (const change of [null, 'image', 'ax']) {
     let time = 0;
     const now = () => time;
     const device = new FakeDevice({ now, nodes: [{ role: 'AXWindow', title: 'Canvas' }],
       image: { width: 200, height: 100, scale: 1 } });
     const model = createScriptedModel([() => {
       time += 20_000;
-      if (changes) device.image.b64 = 'eQ==';
+      if (change === 'image') device.image.b64 = 'eQ==';
+      if (change === 'ax') device.nodes.push({ role: 'AXStaticText', value: 'Canvas updated' });
       return { actions: [{ type: 'click', x: 10, y: 10 }], expected_result: 'point clicked' };
     }, { done: true }]);
     const { task } = makeTask({ device, model, now, goal: 'click a dot on the canvas' });
     const view = await task.start();
     assert.equal(view.state, 'passed');
-    assert.equal(device.acts.length, changes ? 0 : 1);
-    if (changes) {
+    assert.equal(device.acts.length, change ? 0 : 1, change ?? 'unchanged');
+    if (change) {
       assert.equal(view.ledger[0].gate.reason, 'stale_observation');
       assert.match(model.calls[1].expected, /replan on the new observation/);
       assert.equal(model.calls[1].image, true);
@@ -167,6 +168,77 @@ test('slow pixel plans use a fresh id only if the image and AX still match', asy
       assert.equal(device.acts[0].observation_id, 'obs-3');
       assert.equal(view.ledger[0].delivery, 'delivered');
     }
+  }
+});
+
+test('a slow plan cannot reuse its pixel point after earlier input even when the scene is unchanged', async () => {
+  let time = 0;
+  const now = () => time;
+  const device = new FakeDevice({ now, nodes: [{ role: 'AXWindow', title: 'Canvas' }],
+    image: { width: 200, height: 100, scale: 1 } });
+  const model = createScriptedModel([() => {
+    time += 20_000;
+    return { actions: [{ type: 'key', key: 'escape' }, { type: 'click', x: 10, y: 10 }],
+      expected_result: 'dismiss and click a dot' };
+  }, { done: true }]);
+  const { task } = makeTask({ device, model, now, goal: 'dismiss the overlay and click a dot' });
+  const view = await task.start();
+  assert.deepEqual(device.acts, [{ kind: 'key', key: 'escape' }]);
+  assert.equal(view.ledger[1].gate.reason, 'stale_observation');
+  assert.equal(view.ledger[1].delivery, 'not_sent');
+  assert.equal(model.calls[1].image, true, 'the next plan receives a newly captured frame');
+});
+
+test('a slow key plan checks a newly focused irreversible control before activation', async () => {
+  let time = 0;
+  const now = () => time;
+  const device = new FakeDevice({ now, nodes: [
+    { role: 'AXButton', title: 'Search', focused: true },
+    { role: 'AXButton', title: 'Delete' },
+  ] });
+  const model = createScriptedModel([() => {
+    device.nodes[0].focused = false;
+    device.nodes[1].focused = true;
+    time += 20_000;
+    return { actions: [{ type: 'key', key: 'return' }], expected_result: 'search opened' };
+  }, { done: true }]);
+  const { task } = makeTask({ device, model, now, goal: 'open the search form' });
+  const done = task.start();
+  try {
+    await until(() => task.state !== 'running');
+    assert.equal(task.state, 'waiting_user');
+    assert.equal(task.view().question.reason, 'risk_word_target:delete');
+    assert.equal(delivered(device), 0);
+    task.answer({ decision: 'cancel' });
+    assert.equal((await done).reason, 'user_cancelled');
+  } finally {
+    await task.stop();
+  }
+});
+
+test('approval to activate a focused control does not authorize a different control', async () => {
+  const device = new FakeDevice({ nodes: [
+    { role: 'AXButton', title: 'Delete', focused: true },
+    { role: 'AXButton', title: 'Cancel' },
+  ] });
+  const model = createScriptedModel([
+    { actions: [{ type: 'key', key: 'return' }], expected_result: 'item removed' },
+    { done: true },
+  ]);
+  const { task } = makeTask({ device, model, goal: 'remove the selected item' });
+  const done = task.start();
+  try {
+    await until(() => task.state !== 'running');
+    assert.equal(task.state, 'waiting_user');
+    assert.equal(task.view().question.reason, 'risk_word_target:delete');
+    task.answer({ decision: 'approve' });
+    device.nodes[0].focused = false;
+    device.nodes[1].focused = true;
+    await done;
+    assert.equal(delivered(device), 0);
+    assert.match(model.calls[1].expected, /focused control changed after confirmation/);
+  } finally {
+    await task.stop();
   }
 });
 
