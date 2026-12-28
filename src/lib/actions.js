@@ -466,12 +466,18 @@ export function interpretExecute(data, { save = saveScreenshot, captureBackend, 
       ...(observationProof || nestedExact ? { capture_metadata: observationProof || nestedExact } : {}),
     };
   }
+  if (body.screenshot_error != null) {
+    const { code } = body.screenshot_error;
+    const validCode = typeof code === 'string' && code.length >= 1 && code.length <= 64 && !/[^a-z_]/.test(code);
+    out.screenshot_error = { code: validCode ? code : 'capture_failed' };
+  }
   if (body.screenshot?.b64) {
     const s = body.screenshot;
     out.screenshot = {
       path: save(s, body.call_id),
       width: s.width, height: s.height, scale: s.scale, mime: s.mime || 'image/png',
       ...(s.app ? { app: s.app } : {}),
+      ...(s.app && s.capture_source === 'app_stream' ? { capture_source: 'app_stream' } : {}),
       ...(sceneProof ? { capture_metadata: sceneProof } : {}),
     };
   }
