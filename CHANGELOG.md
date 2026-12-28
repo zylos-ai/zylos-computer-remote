@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Add goal-level `brain` task routes and CLI commands. The component uses Core inference with the automatically granted `infer.use` permission. On macOS, model tasks require a Core version with [zylos-core#2396](https://github.com/zylos-ai/zylos-core/pull/2396).
+
 ## [0.1.10]
 
 Paired with OpenMax Computer Use 0.1.20.

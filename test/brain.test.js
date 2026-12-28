@@ -242,6 +242,24 @@ test('approval to activate a focused control does not authorize a different cont
   }
 });
 
+test('unavailable screenshots are reported to the model and consume the no-progress budget', async () => {
+  const model = createScriptedModel(Array.from({ length: 3 }, () => ({ need_image: true })));
+  const { task, device } = makeTask({ model, goal: 'inspect the window' });
+
+  const result = await task.start();
+
+  assert.equal(result.state, 'budget_exhausted');
+  assert.equal(result.reason, 'no_progress');
+  assert.equal(result.counters.model_calls, 3);
+  assert.equal(result.counters.dispatched, 0);
+  assert.equal(device.observes.filter(observation => observation.image).length, 3);
+  assert.equal(model.calls[0].expected, null);
+  for (const call of model.calls.slice(1)) {
+    assert.equal(call.image, false);
+    assert.match(call.expected, /screenshot is unavailable/);
+  }
+});
+
 test('dry_run: plan shown with gate preview, zero input', async () => {
   const model = createScriptedModel([{ ...HELLO_PLAN, actions: [...HELLO_PLAN.actions, { type: 'press', element: 2 }] }]);
   const { task, device } = makeTask({ model, mode: 'dry_run' });
@@ -568,7 +586,7 @@ test('Core infer adapter identifies the component over the Dashboard socket', as
   }
 });
 
-// ---------------------------------------------------------------- per-dispatch binding (momo review, 12-26)
+// ---------------------------------------------------------------- per-dispatch identity checks
 
 for (const missing of ['pid', 'window_id']) {
   test(`observation without ${missing}: paused, zero dispatch (background and dry_run)`, async () => {
@@ -606,7 +624,7 @@ test('device mismatch on the observation: blocked, zero dispatch', async () => {
   assert.equal(delivered(device), 0);
 });
 
-// ---------------------------------------------------------------- real-Mac findings on 18ad239 (momo, TextEdit)
+// ---------------------------------------------------------------- text read-back and scroll coordinates
 
 test('field exposes no AX value (TextEdit AXTextArea): text typed once, return still sent, no retype', async () => {
   const nodes = baseNodes(); nodes[1] = { role: 'AXTextArea', title: 'Message' }; // no value field at all

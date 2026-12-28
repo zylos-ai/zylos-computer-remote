@@ -187,7 +187,13 @@ export class BrainTask {
     let note = null, wantImage = false;
     for (;;) {
       this.checkBudget();
-      if ((wantImage || !elementsUsable(obs)) && !obs.image) obs = await this.observe(true, round);
+      if ((wantImage || !elementsUsable(obs)) && !obs.image) {
+        obs = await this.observe(true, round);
+        if (wantImage && !obs.image) {
+          this.noProgress++;
+          note = 'a screenshot is unavailable for the bound window';
+        }
+      }
       wantImage = false;
       const plan = await this.callModel(obs, note, round);
       note = null;
@@ -200,8 +206,14 @@ export class BrainTask {
       round.actions = p.actions.map(actionSummary);
       if (this.mode === 'dry_run') return this.finishDryRun(p, obs);
       if (p.need_image) {
-        if (obs.image) { this.noProgress++; note = 'a screenshot was already included'; }
-        wantImage = true; round = this.newRound('model'); continue;
+        if (obs.image) {
+          this.noProgress++;
+          note = 'a screenshot was already included';
+        } else {
+          wantImage = true;
+        }
+        round = this.newRound('model');
+        continue;
       }
       if (p.ask_user) {
         const ans = await this.waitUser({ kind: 'model_question', text: p.ask_user });
