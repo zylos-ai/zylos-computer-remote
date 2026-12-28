@@ -466,8 +466,10 @@ export function interpretExecute(data, { save = saveScreenshot, captureBackend, 
       ...(observationProof || nestedExact ? { capture_metadata: observationProof || nestedExact } : {}),
     };
   }
-  if (typeof body.screenshot_error?.code === 'string' && /^[a-z_]{1,64}$/.test(body.screenshot_error.code)) {
-    out.screenshot_error = { code: body.screenshot_error.code };
+  if (body.screenshot_error != null) {
+    const { code } = body.screenshot_error;
+    const validCode = typeof code === 'string' && code.length >= 1 && code.length <= 64 && !/[^a-z_]/.test(code);
+    out.screenshot_error = { code: validCode ? code : 'capture_failed' };
   }
   if (body.screenshot?.b64) {
     const s = body.screenshot;

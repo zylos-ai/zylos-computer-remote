@@ -89,6 +89,9 @@ test('execute relays app stream provenance and keeps input receipts if post-acti
   const captured = render({ screenshot: { ...screenshot, app: 'com.example.editor' } });
   assert.equal(captured.screenshot.capture_source, 'app_stream');
   assert.equal(render({ screenshot }).screenshot.capture_source, undefined);
+  assert.equal(render({ screenshot: { ...screenshot, app: 'com.example.editor', capture_source: 'unknown' } })
+    .screenshot.capture_source, undefined);
+  assert.equal(captured.screenshot_error, undefined);
 
   const receipt = { type: 'act_window', mechanism: 'AXPress', delivery_state: 'sent' };
   const failed = render({ executed: 1, action_results: [receipt],
@@ -97,4 +100,19 @@ test('execute relays app stream provenance and keeps input receipts if post-acti
   assert.deepEqual(failed.action_results, [receipt]);
   assert.deepEqual(failed.screenshot_error, { code: 'window_not_found' });
   assert.equal(failed.screenshot, undefined);
+});
+
+test('execute reports capture failure without relaying invalid error codes', () => {
+  const render = code => interpretExecute({
+    status_code: 200,
+    body: { status: 'ok', executed: 1, screenshot_error: { code, message: 'PRIVATE' } },
+  }, { save: () => assert.fail('no screenshot to save') });
+
+  for (const code of ['ECONNRESET', 'a'.repeat(65), 12, '', 'capture_failed\n', undefined]) {
+    const result = render(code);
+    assert.equal(result.executed, 1);
+    assert.deepEqual(result.screenshot_error, { code: 'capture_failed' });
+  }
+  const longestValidCode = 'a'.repeat(64);
+  assert.deepEqual(render(longestValidCode).screenshot_error, { code: longestValidCode });
 });

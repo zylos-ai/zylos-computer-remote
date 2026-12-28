@@ -2,6 +2,8 @@
 
 ## [Unreleased]
 
+- Report app stream screenshot provenance and bounded post-action capture errors alongside input receipts.
+
 ## [0.1.10]
 
 Paired with OpenMax Computer Use 0.1.20.
