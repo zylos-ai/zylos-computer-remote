@@ -278,7 +278,7 @@ function capabilityRefusal(deviceId, missing) {
     ...transportFailureEvidence({ dispatch_state: 'not_sent' }), retry_input: false } };
 }
 
-export function createAgentLane({ cfg, store, codes, hub, token, log, history, enrollment, now = Date.now, brainModel, brainDecider = null }) {
+export function createAgentLane({ cfg, store, codes, hub, token, log, history, enrollment, now = Date.now, brainModel }) {
   const elementIndex = new ElementIndex();
   function deviceView(d) {
     const c = hub.live(d.device_id);
@@ -545,11 +545,11 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
   }
 
   // Computer Use Brain (docs/brain.md). Model is config-gated: without
-  // COMPUTER_REMOTE_BRAIN_CORE_URL + COMPUTER_REMOTE_BRAIN_MODEL only the fast path runs.
+  // COMPUTER_REMOTE_BRAIN_MODEL only the fast path runs.
   const brainModelConfig = brainModel === undefined ? coreModelConfig(process.env) : null;
   const brainUserTimeout = Number(process.env.COMPUTER_REMOTE_BRAIN_USER_TIMEOUT_MS);
   const brain = createBrainService({ resolveDevice, execute, log, now,
-    model: brainModel !== undefined ? brainModel : brainModelConfig ? createCoreModel(brainModelConfig) : null, decider: brainDecider,
+    model: brainModel !== undefined ? brainModel : brainModelConfig ? createCoreModel(brainModelConfig) : null,
     limits: Number.isFinite(brainUserTimeout) && brainUserTimeout > 0 ? { userTimeoutMs: brainUserTimeout } : {} });
 
   async function brainRoute(req, res, p) {

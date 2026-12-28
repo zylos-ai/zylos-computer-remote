@@ -5,7 +5,10 @@
 // The return value is untrusted: the task runner validates it with parsePlan()
 // and dispatches nothing when it is malformed. Two implementations:
 //   - createScriptedModel(): deterministic fake for tests / local checks
-//   - createCoreModel():     Zylos Core 1.3 capability `infer` over HTTP
+//   - createCoreModel():     Zylos Core `infer` over the host component socket
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
 import { KEY_ALLOWLIST } from './keys.js';
 
 export const SYSTEM_PROMPT = [
@@ -50,11 +53,14 @@ export function createScriptedModel(script = []) {
 
 /** Core infer config from env; null when not configured (Brain then runs fast path only). */
 export function coreModelConfig(env = process.env) {
-  const url = env.COMPUTER_REMOTE_BRAIN_CORE_URL, model = env.COMPUTER_REMOTE_BRAIN_MODEL;
-  if (!url || !model) return null;
+  const model = env.COMPUTER_REMOTE_BRAIN_MODEL;
+  if (!model) return null;
   const timeout = Number(env.COMPUTER_REMOTE_BRAIN_TIMEOUT_MS || 60_000);
-  return { url: url.replace(/\/+$/, ''), token: env.COMPUTER_REMOTE_BRAIN_CORE_TOKEN || null, provider: env.COMPUTER_REMOTE_BRAIN_PROVIDER || null,
-    model, effort: env.COMPUTER_REMOTE_BRAIN_EFFORT || null, timeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : 60_000 };
+  return {
+    socketPath: path.join(env.ZYLOS_DIR || path.join(os.homedir(), 'zylos'), 'sock', 'dashboard.sock'),
+    provider: env.COMPUTER_REMOTE_BRAIN_PROVIDER || null,
+    model, effort: env.COMPUTER_REMOTE_BRAIN_EFFORT || null, timeoutMs: Number.isFinite(timeout) && timeout > 0 ? timeout : 60_000,
+  };
 }
 
 export const INFER_PATH = '/api/capabilities/v1/infer';
@@ -62,32 +68,49 @@ const MAX_RESPONSE_BYTES = 64 * 1024;
 
 function modelError(code, message, extra = {}) { return Object.assign(new Error(message), { code, ...extra }); }
 
-/** Pull the model's JSON/text out of the assumed Core response shapes. */
+/** Pull the model output from Core's successful inference response. */
 export function extractInferOutput(body) {
-  if (!body || typeof body !== 'object') return null;
-  // Core 1.3.0 (verified sample): {ok, text, json, backend, latency_ms, usage}
+  if (body?.ok !== true) return null;
   if (body.json && typeof body.json === 'object') return body.json;
-  if (typeof body.text === 'string') return body.text;
-  const o = body.output;
-  if (o && typeof o === 'object') {
-    if (o.json && typeof o.json === 'object') return o.json;
-    if (typeof o.text === 'string') return o.text;
-  }
-  if (typeof o === 'string') return o;
-  if (typeof body.output_text === 'string') return body.output_text;
-  if (body.result && typeof body.result === 'object') return extractInferOutput(body.result);
-  return null;
+  return typeof body.text === 'string' ? body.text : null;
 }
 
-/**
- * Zylos Core 1.3 `infer` adapter. Shape verified against a real Core 1.3.0 sample:
- *   POST {url}/api/capabilities/v1/infer  Authorization: Bearer <token>
- *   {provider, model, effort, system, messages:[{role:"user",content:[{type:"text",text},{type:"image_base64",media_type,data}]}],
- *    response_format:"json", timeout_ms}
- *   200 -> {ok:true, text, json, backend, latency_ms, usage}; ok:false -> model_error; 429 (+Retry-After) -> rate limited.
- */
-export function createCoreModel({ url, token = null, provider = null, model, effort = null, timeoutMs = 60_000, fetchImpl = fetch }) {
-  if (!url || !model) throw new Error('Core model needs url and model');
+function requestInference(socketPath, body, signal) {
+  const data = JSON.stringify(body);
+  return new Promise((resolve, reject) => {
+    const req = http.request({
+      socketPath, path: INFER_PATH, method: 'POST', signal, agent: false,
+      headers: { 'Content-Type': 'application/json', 'Content-Length': Buffer.byteLength(data),
+        'X-Zylos-Component': 'computer-remote' },
+    }, res => {
+      const status = res.statusCode;
+      res.on('error', reject);
+      if (status < 200 || status >= 300) {
+        res.resume();
+        resolve({ status, headers: res.headers, text: '' });
+        return;
+      }
+      const chunks = [];
+      let size = 0;
+      res.on('data', chunk => {
+        size += chunk.length;
+        if (size > MAX_RESPONSE_BYTES) {
+          reject(modelError('model_output_oversized', 'Core infer response too large'));
+          res.destroy();
+        } else {
+          chunks.push(chunk);
+        }
+      });
+      res.on('end', () => resolve({ status, headers: res.headers, text: Buffer.concat(chunks).toString('utf8') }));
+    });
+    req.on('error', reject);
+    req.end(data);
+  });
+}
+
+/** Call the Core inference capability as the managed Computer Remote component. */
+export function createCoreModel({ socketPath, provider = null, model, effort = null, timeoutMs = 60_000 }) {
+  if (!socketPath || !model) throw new Error('Core model needs a Dashboard socket path and model');
   return {
     describe: () => ({ kind: 'core_infer', provider, model, effort }),
     async plan(input, { signal } = {}) {
@@ -96,26 +119,25 @@ export function createCoreModel({ url, token = null, provider = null, model, eff
       const body = { ...(provider ? { provider } : {}), model, ...(effort ? { effort } : {}),
         system: SYSTEM_PROMPT, messages: [{ role: 'user', content }],
         response_format: 'json', timeout_ms: timeoutMs };
-      const sig = signal ? AbortSignal.any([signal, AbortSignal.timeout(timeoutMs)]) : AbortSignal.timeout(timeoutMs);
+      const timeout = AbortSignal.timeout(timeoutMs);
+      const sig = signal ? AbortSignal.any([signal, timeout]) : timeout;
       let res;
       try {
-        res = await fetchImpl(url + INFER_PATH, { method: 'POST', signal: sig,
-          headers: { 'Content-Type': 'application/json', ...(token ? { Authorization: `Bearer ${token}` } : {}) }, body: JSON.stringify(body) });
+        res = await requestInference(socketPath, body, sig);
       } catch (e) {
         if (signal?.aborted) throw Object.assign(new Error('aborted'), { name: 'AbortError' });
-        throw modelError(e?.name === 'TimeoutError' ? 'model_timeout' : 'model_unreachable', 'Core infer request failed');
+        if (e?.code === 'model_output_oversized') throw e;
+        throw modelError(timeout.aborted ? 'model_timeout' : 'model_unreachable', 'Core infer request failed');
       }
-      const text = await res.text().catch(() => '');
       if (res.status === 429) {
-        const ra = Number(res.headers.get('retry-after'));
+        const ra = Number(res.headers['retry-after']);
         throw modelError('rate_limited', 'Core infer rate limited', { status: 429, retryAfterMs: Number.isFinite(ra) && ra >= 0 ? ra * 1000 : undefined });
       }
       if (res.status === 401 || res.status === 403) throw modelError('model_unauthorized', 'Core infer refused authorization', { status: res.status });
       if (res.status === 404 || res.status === 503) throw modelError('model_unavailable', 'Core infer unavailable', { status: res.status });
-      if (!res.ok) throw modelError('model_error', `Core infer HTTP ${res.status}`, { status: res.status });
-      if (text.length > MAX_RESPONSE_BYTES) throw modelError('model_output_oversized', 'Core infer response too large');
+      if (res.status < 200 || res.status >= 300) throw modelError('model_error', `Core infer HTTP ${res.status}`, { status: res.status });
       let json;
-      try { json = JSON.parse(text); } catch { throw modelError('model_bad_response', 'Core infer response is not JSON'); }
+      try { json = JSON.parse(res.text); } catch { throw modelError('model_bad_response', 'Core infer response is not JSON'); }
       if (json && json.ok === false) throw modelError('model_error', 'Core infer returned ok:false');
       const out = extractInferOutput(json);
       if (out === null) throw modelError('model_bad_response', 'Core infer response has no output');

@@ -1,4 +1,4 @@
-// Computer Use Brain task runner (pure; device, model, decider, clock injected).
+// Computer Use Brain task runner (pure; device, model, clock injected).
 //
 // One task = one locked target (device + app [+ pid/window]). Loop:
 //   fast path (no model) | observe -> model plan (<=3 actions) -> per action:
@@ -10,8 +10,8 @@
 import { diffAx, renderAxCompact } from '../compact-observe.js';
 import { matchFastPath } from './fast-path.js';
 import { parsePlan } from './plan.js';
-import { gateCheck, ruleCheck } from './gate.js';
-import { imageToWindow, windowCenter } from './coords.js';
+import { activatesFocusedControl, ruleCheck } from './gate.js';
+import { imageToWindow } from './coords.js';
 import { elementsUsable, newDialogAppeared, focusedIndex, hitTest, sameElement, elementName } from './elements.js';
 import { stepCheck, goalCheck } from './verify.js';
 
@@ -21,14 +21,22 @@ export const TERMINAL_STATES = Object.freeze(new Set(['passed', 'failed', 'block
 // waiting for the user has no timeout (null) unless a caller sets one.
 // maxNoProgress stays: it stops a loop that keeps failing to change anything.
 export const DEFAULT_LIMITS = Object.freeze({ maxModelCalls: 50, maxDurationMs: 30 * 60_000, maxNoProgress: 3, userTimeoutMs: null,
-  freshMs: 5_000, backoffMs: [1_000, 2_000, 4_000], confirmIrreversible: true });
-// CGEvent wheel convention: positive = up. Confirm with Desktop (see docs/brain.md).
+  freshMs: 5_000, backoffMs: [1_000, 2_000, 4_000] });
 export const SCROLL_LINE_POINTS = 40;
 // act_window scroll deltas are window logical points: positive delta_y scrolls down, positive delta_x scrolls right.
 // Verified on a real Mac (TextEdit, a17bc5d): down/up/right/left all moved the expected way.
 const SCROLL_DOWN_SIGN = 1;
 
 const isPixelAction = (a) => (a.type === 'click' || a.type === 'scroll') && a.x !== undefined;
+
+function samePixelObservation(previous, fresh) {
+  return !!previous.image && !!fresh.image && !!fresh.observation_id &&
+    previous.image.b64 === fresh.image.b64 && previous.image.mime === fresh.image.mime &&
+    previous.image.width === fresh.image.width && previous.image.height === fresh.image.height &&
+    !!previous.mapping && !!fresh.mapping &&
+    Object.keys(previous.mapping).every(key => previous.mapping[key] === fresh.mapping[key]) &&
+    diffAx(previous.nodes, fresh.nodes).unchanged;
+}
 class Stop extends Error { constructor(state, reason, extra = {}) { super(reason); this.state = state; this.reason = reason; this.extra = extra; } }
 const abortError = () => Object.assign(new Error('aborted'), { name: 'AbortError' });
 const isAbort = (e) => e?.name === 'AbortError' || e?.code === 'ABORT_ERR';
@@ -56,12 +64,12 @@ export function actionSummary(a) {
 }
 
 export class BrainTask {
-  constructor({ id, goal, target, mode = 'background', device, model = null, decider = null, log = null, limits = {},
+  constructor({ id, goal, target, mode = 'background', device, model = null, log = null, limits = {},
     now = Date.now, sleep = defaultSleep, deviceId = null }) {
     if (typeof goal !== 'string' || !goal.trim() || goal.length > 2000) throw Object.assign(new Error('goal must be 1..2000 characters'), { status: 400, code: 'invalid_goal' });
     if (!target || typeof target.bundle_id !== 'string' || !target.bundle_id) throw Object.assign(new Error('target_app (bundle id) is required'), { status: 400, code: 'invalid_target' });
     if (!['dry_run', 'background'].includes(mode)) throw Object.assign(new Error('mode must be dry_run|background'), { status: 400, code: 'invalid_mode' });
-    Object.assign(this, { id, goal: goal.trim(), mode, device, model, decider, log, now, sleep, deviceId });
+    Object.assign(this, { id, goal: goal.trim(), mode, device, model, log, now, sleep, deviceId });
     this.target = { bundle_id: target.bundle_id, ...(target.pid !== undefined ? { pid: target.pid } : {}), ...(target.window_id !== undefined ? { window_id: target.window_id } : {}) };
     this.limits = { ...DEFAULT_LIMITS, ...limits };
     this.state = 'running';
@@ -247,14 +255,13 @@ export class BrainTask {
   }
 
   previewGate(a, obs) {
-    // Synchronous rule preview only (decider not consulted in dry-run).
     return { note: 'evaluated again before any real dispatch', ...this.ruleOnly(a, obs) };
   }
 
   ruleOnly(a, obs) {
     try {
       const { node } = this.resolveTarget(a, obs);
-      return { ...ruleCheckSync(a, node, this.target, obs.target, this.limits.confirmIrreversible) };
+      return { ...ruleCheck({ action: a, node, target: this.target, obsTarget: obs.target }) };
     } catch (e) { return { verdict: 'deny', reason: e.code || 'invalid' }; }
   }
 
@@ -285,7 +292,7 @@ export class BrainTask {
           await this.sleep(wait, this.signal).catch(() => { throw new Stop('cancelled', 'stopped_by_user'); });
           // Re-observe before retrying: the window may have changed while waiting.
           const fresh = await this.observe(!!obs.image, round);
-          Object.assign(obs, fresh);
+          Object.assign(obs, { image: undefined, observation_id: undefined, mapping: undefined, consumed: false }, fresh);
           continue;
         }
         if (['model_unauthorized', 'model_unavailable'].includes(e?.code)) throw new Stop('failed', e.code);
@@ -339,7 +346,7 @@ export class BrainTask {
    * Returns {obs, note, progress, verified?, allDelivered}.
    */
   async executePlan(plan, planObs, round, { fastPath = false } = {}) {
-    let cur = planObs, progress = false, delivered = 0, approved = null;
+    let cur = planObs, progress = false, delivered = 0;
     const replan = (note) => ({ obs: cur, note, progress, allDelivered: false });
     for (let i = 0; i < plan.actions.length; i++) {
       const a = plan.actions[i];
@@ -361,13 +368,25 @@ export class BrainTask {
           return replan(`step ${i + 1} refused: element [${a.element}] changed before execution (nothing sent); remaining steps dropped`);
         }
       }
+      const pixel = isPixelAction(a);
+      if (pixel && (cur !== planObs || cur.consumed || this.now() - cur.at > this.limits.freshMs)) {
+        const canRefresh = cur === planObs && !cur.consumed;
+        cur = await this.observe(true, round);
+        // A refreshed id may carry the old point only when the visual and AX
+        // evidence still agree. Never carry a point forward after input.
+        if (!canRefresh || !samePixelObservation(planObs, cur)) {
+          entry.gate = { verdict: 'refused', reason: 'stale_observation' }; entry.delivery = 'not_sent'; this.record(entry);
+          return replan('screenshot changed or was consumed; replan on the new observation (nothing sent)');
+        }
+      }
+      if (activatesFocusedControl(a) && this.now() - cur.at > this.limits.freshMs) cur = await this.observe(false, round);
       let resolved;
       try { resolved = this.resolveTarget(a, cur); }
       catch (e) {
         entry.gate = { verdict: 'refused', reason: e.code || 'invalid_target' }; entry.delivery = 'not_sent'; this.record(entry);
         return replan(`step ${i + 1} refused locally (${e.code}); nothing sent; remaining steps dropped`);
       }
-      let gate = await gateCheck({ action: a, node: resolved.node, target: this.target, obsTarget: cur.target, approved, confirmIrreversible: this.limits.confirmIrreversible }, this.decider);
+      let gate = { ...ruleCheck({ action: a, node: resolved.node, target: this.target, obsTarget: cur.target }), source: 'rules' };
       entry.gate = gate;
       if (gate.verdict === 'deny') {
         this.record(entry);
@@ -380,27 +399,25 @@ export class BrainTask {
         // Re-observe first; execute only if the very same element is still there.
         cur = await this.observe(false, round);
         if (a.element !== undefined && !sameElement(planNode, cur.nodes[a.element])) return { obs: cur, note: `user approved step ${i + 1} but the element changed; nothing sent`, progress: true, allDelivered: false };
-        if (a.type === 'click' || (a.type === 'scroll' && a.x !== undefined)) return { obs: cur, note: `user approved step ${i + 1}; pixel actions need a new plan on a fresh screenshot`, progress: true, allDelivered: false };
-        approved = gate.reason;
+        if (pixel) return { obs: await this.observe(true, round), note: `user approved step ${i + 1}; pixel actions need a new plan on a fresh screenshot`, progress: true, allDelivered: false };
+        const approved = gate.reason;
+        const approvedNode = resolved.node;
         const again = { ...entry, gate: null, timings_ms: {} };
         resolved = this.resolveTarget(a, cur);
-        gate = await gateCheck({ action: a, node: resolved.node, target: this.target, obsTarget: cur.target, approved, confirmIrreversible: this.limits.confirmIrreversible }, this.decider);
+        if (activatesFocusedControl(a) && !sameElement(approvedNode, resolved.node)) {
+          return replan('the focused control changed after confirmation (nothing sent)');
+        }
+        gate = { ...ruleCheck({ action: a, node: resolved.node, target: this.target, obsTarget: cur.target, approved }), source: 'rules' };
         again.gate = gate;
         if (gate.verdict !== 'allow') { this.record(again); return { obs: cur, note: `step ${i + 1} still gated after approval (${gate.reason})`, progress: true, allDelivered: false }; }
         Object.assign(entry, again);
         // Remaining planned steps were dropped when the gate stopped; run only this one.
         plan = { ...plan, actions: plan.actions.slice(0, i + 1) };
       }
-      approved = null;
-      // Final check after every async gate/answer and right before dispatch:
-      // stop, device/pid/window binding, and observation freshness.
+      // Check Stop and the device/window binding immediately before dispatch.
       this.checkStop();
       if (this.now() - this.startedAt >= this.limits.maxDurationMs) throw new Stop('budget_exhausted', 'time_budget');
       this.lockTarget(cur);
-      if (isPixelAction(a) && this.now() - cur.at > this.limits.freshMs) {
-        entry.gate = { ...entry.gate, verdict: 'refused', reason: 'stale_observation' }; entry.delivery = 'not_sent'; this.record(entry);
-        return { obs: cur, note: `step ${i + 1} refused: screenshot too old for a pixel action (nothing sent); replan on a fresh observation`, progress, allDelivered: false };
-      }
       const step = this.toDeviceStep(a, cur, resolved);
       const t0 = this.now();
       let receipt;
@@ -419,13 +436,13 @@ export class BrainTask {
       if (entry.delivery === 'unknown') { this.record(entry); throw new Stop('blocked', 'receipt_unconfirmed'); }
       if (entry.delivery === 'stale') {
         this.record(entry);
-        cur = await this.observe(false, round);
+        cur = await this.observe(pixel, round);
         return replan(`step ${i + 1} refused by the device as stale (nothing sent); remaining steps dropped`);
       }
       if (entry.delivery === 'rate_limited') {
         this.record(entry);
         await this.sleep(this.limits.backoffMs[0], this.signal).catch(() => { throw new Stop('cancelled', 'stopped_by_user'); });
-        cur = await this.observe(false, round);
+        cur = await this.observe(pixel, round);
         return replan(`step ${i + 1} not sent (device rate limit); re-observed`);
       }
       if (entry.delivery !== 'delivered') { this.record(entry); throw new Stop('blocked', `not_sent:${entry.error_code || 'device_refused'}`); }
@@ -477,5 +494,3 @@ export class BrainTask {
     });
   }
 }
-
-function ruleCheckSync(a, node, target, obsTarget, confirmIrreversible = true) { return ruleCheck({ action: a, node, target, obsTarget, confirmIrreversible }); }

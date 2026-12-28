@@ -11,6 +11,9 @@ description: >-
   (pair-code) or check whether it is online (devices). CLI: scripts/computer.js.
   Service: pm2 zylos-computer-remote.
 type: capability
+sandbox:
+  dashboard_api:
+    - action: infer.use
 lifecycle:
   npm: true
   service:

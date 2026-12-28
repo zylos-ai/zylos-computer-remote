@@ -6,8 +6,8 @@ It lives inside this service (`src/lib/brain/`), adds no process, and keeps mode
 credentials off the Mac. Design source: `CU-Brain-proposal-zylos101` (approved),
 keeping the safety/evidence rules of `Computer-Use-Brain-v0.1`.
 
-Status: implemented and tested against fakes, the simulated Mac and a mock Core.
-Core 1.3 `infer` shape verified from a real sample; not yet run against a real Mac.
+The task runner has been tested with live TextEdit input and real Core inference.
+The host socket requires a Core version that supports macOS host component identity.
 
 ## Modules
 
@@ -16,7 +16,7 @@ Core 1.3 `infer` shape verified from a real sample; not yet run against a real M
 | `task.js` | `BrainTask`: locked target, loop, budgets, stop, ask-user, evidence ledger, telemetry |
 | `fast-path.js` | Local rules for trivial goals (scroll up/down, press return/escape/tab/space/page keys, allowlisted cmd combos, Chinese equivalents) |
 | `plan.js` | Strict validation of model output (schema, ≤3 actions, allowlist, 16 KB cap) |
-| `gate.js` | Deterministic safety gate + optional stricter-only `decider` hook |
+| `gate.js` | Deterministic safety gate, including confirmation for irreversible actions |
 | `coords.js` | The only screenshot-pixel → window-point conversion |
 | `elements.js`, `verify.js` | Element identity, usable-AX decision, dialog detection, local step/goal checks |
 | `model.js` | Model interface, scripted fake, Zylos Core `infer` adapter |
@@ -28,7 +28,7 @@ Core 1.3 `infer` shape verified from a real sample; not yet run against a real M
 ## How a task runs
 
 1. **Lock.** `bundle_id` from the request; `pid`/`window_id` are locked from the
-   first observation (or the request). A later observation with a different identity
+   bound window handle (or the request). AX snapshot identifiers are not CGWindowIDs. A later observation with a different identity
    ends the task `blocked/window_changed`. One task per device (`409 device_busy`).
 2. **Fast path.** If the goal matches a local rule, its actions run without any model
    call, through the same gate, and the task ends `passed/fast_path_delivered` when every
@@ -41,7 +41,12 @@ Core 1.3 `infer` shape verified from a real sample; not yet run against a real M
 4. **Plan.** One model call returns ≤3 actions + `expected_result` and optional `verify`.
 5. **Execute one at a time.** For each action: freshness check (element actions are compared
    by role+name against the newest snapshot; a mismatch is refused as `stale_element`, nothing
-   sent) → gate → dispatch → receipt → local check (AX diff + read-back).
+   sent) → gate → dispatch → receipt → local check (AX diff + read-back). If the
+   planner needed more than five seconds, a pixel action first captures a new
+   observation. It can use that observation only when the image, AX evidence and
+   coordinate mapping still match. A change or previously consumed observation
+   requires a new plan on the refreshed screenshot. Desktop still checks the
+   live handle and observation before delivering input.
 6. **Back to the model only when** a local check fails, an element changed/was stale, a new
    dialog/sheet appeared, or all steps ran but `verify` did not pass. If a step is denied or
    needs the user, every remaining planned step is dropped.
@@ -67,19 +72,15 @@ nothing is dispatched and the round counts as no progress.
 
 ## Action gate (every action, fast path included)
 
-Default posture: run freely. Hard denies below are correctness checks, not friction; the only
-question the gate asks is the optional irreversible-action confirm (`limits.confirmIrreversible`,
-default `true`; `false` = never ask).
+The gate confirms irreversible actions and refuses actions outside the locked window.
 
 - Action allowlist; key allowlist (no cmd+w/q/v/return/delete).
 - Target must be the locked window; an element carrying another bundle/pid/window → `deny cross_window`.
-- `ask_user` (only when `confirmIrreversible`): irreversible word in the target element's
-  name/role or in typed text — send, submit, delete, remove, pay, purchase, buy, checkout,
+- `ask_user`: irreversible word in the target element's name/role or in typed text — send, submit, delete, remove, pay, purchase, buy, checkout,
   transfer, 发送, 提交, 删除, 支付, 购买, 付款, 转账. Secure fields, newlines, login/password
   are no longer asked.
 - Pixel clicks are hit-tested against AX node `frame`s when the snapshot provides them.
-- Optional injected `decider({action, element, rule})` may return a stricter verdict only;
-  errors are ignored (rules stand).
+- Return and Space check the focused element before dispatch, including on the fast path.
 - On approve, the Brain re-observes, re-checks the same element, and runs **only** that step
   with only that reason waived; then returns to planning.
 
@@ -133,21 +134,24 @@ node $C brain stop TASK_ID
 
 | Env | Meaning |
 |---|---|
-| `COMPUTER_REMOTE_BRAIN_CORE_URL` | Zylos Core base URL (e.g. `http://127.0.0.1:3456`). Required for model use |
 | `COMPUTER_REMOTE_BRAIN_MODEL` | model id. Required for model use |
 | `COMPUTER_REMOTE_BRAIN_PROVIDER` | provider id (optional) |
 | `COMPUTER_REMOTE_BRAIN_EFFORT` | effort value the model requires (optional) |
-| `COMPUTER_REMOTE_BRAIN_CORE_TOKEN` | bearer token with `infer.use` (optional) |
-| `COMPUTER_REMOTE_BRAIN_TIMEOUT_MS` | per-call HTTP timeout (default 60000) |
-| `COMPUTER_REMOTE_BRAIN_USER_TIMEOUT_MS` | ask-user timeout (default 120000) |
+| `COMPUTER_REMOTE_BRAIN_TIMEOUT_MS` | per-call timeout in milliseconds (default 60000) |
+| `COMPUTER_REMOTE_BRAIN_USER_TIMEOUT_MS` | optional ask-user timeout in milliseconds (unset by default) |
 
-Without URL + model only the fast path works; other goals end `failed/model_unavailable`.
+Without a model, only the fast path works. Other goals end `failed/model_unavailable`.
+The service uses `$ZYLOS_DIR/sock/dashboard.sock` (default
+`~/zylos/sock/dashboard.sock`) and the managed `computer-remote` component
+identity. The owner grants `infer.use` through Core's component access settings.
+On macOS, install a Core release with the host identity fix from Core PR #2396
+before enabling model tasks.
 
-### Core `infer` contract (verified against a real Core 1.3.0 sample, 2026-12-26)
+### Core `infer` contract
 
 ```
-POST {CORE_URL}/api/capabilities/v1/infer
-Authorization: Bearer <token>
+POST /api/capabilities/v1/infer
+X-Zylos-Component: computer-remote
 {"provider":"core","model":"codex/…","effort":"low","system":"…",
  "messages":[{"role":"user","content":[{"type":"text","text":"…"},{"type":"image_base64","media_type":"image/png","data":"…"}]}],
  "response_format":"json","timeout_ms":60000}
@@ -157,7 +161,7 @@ ok:false → model_error; 429 (+Retry-After seconds) → backoff; 401/403 → mo
 
 Sample latency was ~20 s for one tiny image, so keep `COMPUTER_REMOTE_BRAIN_TIMEOUT_MS` ≥ 45 s.
 Logic lives in `createCoreModel`/`extractInferOutput` (`model.js`). Responses >64 KB or without
-output are treated as malformed (no dispatch). The Remote→Core auth path is still to be verified on a real device.
+output are rejected before dispatch.
 
 ## Logs and telemetry
 

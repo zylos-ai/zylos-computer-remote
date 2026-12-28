@@ -51,8 +51,15 @@ export function createLaneDevice({ execute, device, target, now = Date.now }) {
 
   function stamp(obs) {
     const st = obs.target || {};
-    if (st.pid !== undefined && handleInfo?.pid !== undefined && st.pid !== handleInfo.pid) { handle = null; throw fail('window_changed'); }
-    obs.target = { ...st, pid: st.pid ?? handleInfo?.pid, window_id: st.window_id ?? handleInfo?.window_id };
+    // AX snapshots use an AX window id; the bound handle uses a CGWindowID.
+    const cgWindowId = st.cg_window_id ?? (Number.isInteger(st.window_id) ? st.window_id : null);
+    if ((st.bundle_id != null && st.bundle_id !== target.bundle_id) ||
+        (st.pid != null && st.pid !== handleInfo.pid) ||
+        (cgWindowId != null && cgWindowId !== handleInfo.window_id)) {
+      handle = null;
+      throw fail('window_changed');
+    }
+    obs.target = { ...st, bundle_id: target.bundle_id, pid: handleInfo.pid, window_id: handleInfo.window_id };
     obs.device_id = device;
     return obs;
   }
@@ -79,7 +86,8 @@ export function createLaneDevice({ execute, device, target, now = Date.now }) {
       if (!image) return obs;
       const o = await observeWindow();
       const shot = o.screenshot;
-      if (typeof o.observation_id === 'string' && o.observation_id && shot?.b64) {
+      if (o.visual_actionable === true && typeof o.observation_id === 'string' && o.observation_id && shot?.b64) {
+        obs.at = now();
         const geometry = o.geometry || o.target?.geometry || o.window?.geometry || null;
         obs.image = { b64: shot.b64, mime: shot.mime || 'image/png', width: shot.width, height: shot.height };
         obs.observation_id = o.observation_id;

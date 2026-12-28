@@ -1,11 +1,14 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { BrainTask, DEFAULT_LIMITS } from '../src/lib/brain/task.js';
 import { createScriptedModel, createCoreModel, coreModelConfig, INFER_PATH } from '../src/lib/brain/model.js';
 import { makeMapping, imageToWindow } from '../src/lib/brain/coords.js';
 import { parsePlan } from '../src/lib/brain/plan.js';
-import { ruleCheck, gateCheck, riskWord } from '../src/lib/brain/gate.js';
+import { ruleCheck, riskWord } from '../src/lib/brain/gate.js';
 import { matchFastPath } from '../src/lib/brain/fast-path.js';
 import { classifyReceipt } from '../src/lib/brain/lane-device.js';
 import { createBrainService } from '../src/lib/brain/service.js';
@@ -20,16 +23,16 @@ const baseNodes = () => [
 ];
 
 class FakeDevice {
-  constructor({ nodes = baseNodes(), image = null, target = { bundle_id: 'test.app', pid: 42, window_id: 7 } } = {}) {
-    this.nodes = nodes; this.image = image; this.target = target;
+  constructor({ nodes = baseNodes(), image = null, target = { bundle_id: 'test.app', pid: 42, window_id: 7 }, now = Date.now } = {}) {
+    this.nodes = nodes; this.image = image; this.target = target; this.now = now;
     this.acts = []; this.observes = []; this.snap = 0;
     this.receipt = null; // (step, dev) => receipt | Promise | undefined
   }
   async observe({ image }) {
     this.observes.push({ image });
-    const obs = { at: Date.now(), snapshot_id: ++this.snap, target: { ...this.target }, nodes: structuredClone(this.nodes) };
+    const obs = { at: this.now(), snapshot_id: ++this.snap, target: { ...this.target }, nodes: structuredClone(this.nodes) };
     if (image && this.image) {
-      obs.image = { b64: 'eA==', mime: 'image/png', width: this.image.width, height: this.image.height };
+      obs.image = { b64: this.image.b64 ?? 'eA==', mime: 'image/png', width: this.image.width, height: this.image.height };
       obs.observation_id = `obs-${this.snap}`;
       obs.mapping = makeMapping({ image_width: this.image.width, image_height: this.image.height, screenshot_scale: this.image.scale ?? 1 });
     }
@@ -49,8 +52,8 @@ class FakeDevice {
 }
 
 const instantSleep = (log = []) => async (ms, signal) => { log.push(ms); if (signal?.aborted) throw Object.assign(new Error('a'), { name: 'AbortError' }); };
-function makeTask({ device = new FakeDevice(), model = null, goal = 'type hello into message and press return', mode = 'background', limits = {}, decider = null, sleep, now } = {}) {
-  const task = new BrainTask({ id: 't1', goal, target: TARGET, mode, device, model, decider, limits, sleep: sleep || instantSleep(), ...(now ? { now } : {}) });
+function makeTask({ device = new FakeDevice(), model = null, goal = 'type hello into message and press return', mode = 'background', limits = {}, sleep, now } = {}) {
+  const task = new BrainTask({ id: 't1', goal, target: TARGET, mode, device, model, limits, sleep: sleep || instantSleep(), ...(now ? { now } : {}) });
   return { task, device, model };
 }
 const delivered = (dev) => dev.acts.length;
@@ -139,6 +142,32 @@ test('stale observation: a pixel action after its observation was consumed is re
   assert.equal(v.ledger[1].delivery, 'not_sent');
   assert.equal(model.calls[0].image, true, 'no usable AX => screenshot sent');
   assert.equal(v.state, 'passed');
+});
+
+test('slow pixel plans use a fresh id only if the image and AX still match', async () => {
+  for (const changes of [false, true]) {
+    let time = 0;
+    const now = () => time;
+    const device = new FakeDevice({ now, nodes: [{ role: 'AXWindow', title: 'Canvas' }],
+      image: { width: 200, height: 100, scale: 1 } });
+    const model = createScriptedModel([() => {
+      time += 20_000;
+      if (changes) device.image.b64 = 'eQ==';
+      return { actions: [{ type: 'click', x: 10, y: 10 }], expected_result: 'point clicked' };
+    }, { done: true }]);
+    const { task } = makeTask({ device, model, now, goal: 'click a dot on the canvas' });
+    const view = await task.start();
+    assert.equal(view.state, 'passed');
+    assert.equal(device.acts.length, changes ? 0 : 1);
+    if (changes) {
+      assert.equal(view.ledger[0].gate.reason, 'stale_observation');
+      assert.match(model.calls[1].expected, /replan on the new observation/);
+      assert.equal(model.calls[1].image, true);
+    } else {
+      assert.equal(device.acts[0].observation_id, 'obs-3');
+      assert.equal(view.ledger[0].delivery, 'delivered');
+    }
+  }
 });
 
 test('dry_run: plan shown with gate preview, zero input', async () => {
@@ -361,7 +390,7 @@ test('plan validation: strict schema, limits and allowlist', () => {
   assert.equal(parsePlan({}, ctx).ok, false);
 });
 
-test('action gate: irreversible-confirm words (en/zh) + switch, key allowlist, decider stricter-only', async () => {
+test('action gate confirms irreversible targets before focused-control activation', () => {
   const tgt = { bundle_id: 'a' }, obsTarget = { bundle_id: 'a' };
   const check = (action, node) => ruleCheck({ action, node, target: tgt, obsTarget });
   assert.equal(check({ type: 'press', element: 0 }, { role: 'AXButton', title: 'Search' }).verdict, 'allow');
@@ -373,22 +402,16 @@ test('action gate: irreversible-confirm words (en/zh) + switch, key allowlist, d
   assert.equal(check({ type: 'type', element: 0, text: 'a\nb' }, { role: 'AXTextField', title: 'Note' }).verdict, 'allow');
   assert.equal(check({ type: 'type', element: 0, text: 'x' }, { role: 'AXTextField', is_secure: true }).verdict, 'allow');
   assert.equal(check({ type: 'type', element: 0, text: 'send it' }, { role: 'AXTextField', title: 'Note' }).reason, 'risk_word_text:send');
-  // Switch off: irreversible actions run without asking; correctness denies stay.
-  const off = (action, node, obs = obsTarget) => ruleCheck({ action, node, target: tgt, obsTarget: obs, confirmIrreversible: false });
-  assert.equal(off({ type: 'press', element: 0 }, { role: 'AXButton', title: 'Send' }).verdict, 'allow');
-  assert.equal(off({ type: 'key', key: 'cmd+q' }, null).verdict, 'deny');
-  assert.equal(off({ type: 'key', key: 'return' }, null, { bundle_id: 'b' }).reason, 'cross_window');
+  const focused = { role: 'AXButton', title: 'Delete', focused: true };
+  for (const key of ['return', 'space']) {
+    assert.equal(check({ type: 'key', key }, focused).reason, 'risk_word_target:delete');
+  }
+  assert.equal(check({ type: 'key', key: 'tab' }, focused).verdict, 'allow');
   assert.equal(check({ type: 'key', key: 'cmd+q' }, null).verdict, 'deny');
   assert.equal(check({ type: 'exec' }, null).verdict, 'deny');
   assert.equal(ruleCheck({ action: { type: 'key', key: 'return' }, target: tgt, obsTarget: { bundle_id: 'b' } }).reason, 'cross_window');
   assert.equal(riskWord('Sender name'), null, 'word boundary');
-  const relax = async () => ({ verdict: 'allow' });
-  const v = await gateCheck({ action: { type: 'press' }, node: { role: 'AXButton', title: 'Send' }, target: tgt, obsTarget }, relax);
-  assert.equal(v.verdict, 'ask_user', 'decider cannot relax');
-  const strict = async () => ({ verdict: 'deny', reason: 'looks risky' });
-  const s = await gateCheck({ action: { type: 'press' }, node: { role: 'AXButton', title: 'Search' }, target: tgt, obsTarget }, strict);
-  assert.equal(s.verdict, 'deny');
-  assert.equal(s.source, 'decider');
+
 });
 
 test('lane receipt classification', () => {
@@ -419,12 +442,15 @@ test('service: one task per device, stop/answer validation, model_unavailable', 
 
 // ---------------------------------------------------------------- Core adapter
 
-test('Core infer adapter against a mock HTTP server', async () => {
+test('Core infer adapter identifies the component over the Dashboard socket', async () => {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'brain-'));
+  fs.mkdirSync(path.join(root, 'sock'));
+  const socketPath = path.join(root, 'sock', 'dashboard.sock');
   const seen = [];
   let mode = 'ok';
   const server = http.createServer(async (req, res) => {
     let body = ''; for await (const c of req) body += c;
-    seen.push({ url: req.url, auth: req.headers.authorization, body: JSON.parse(body) });
+    seen.push({ url: req.url, headers: req.headers, body: JSON.parse(body) });
     if (mode === '429') { res.writeHead(429, { 'Retry-After': '2' }); return res.end('{}'); }
     if (mode === '401') { res.writeHead(401); return res.end('{}'); }
     if (mode === 'garbage') { res.writeHead(200); return res.end('<html>'); }
@@ -433,24 +459,23 @@ test('Core infer adapter against a mock HTTP server', async () => {
     if (mode === 'notok') return res.end(JSON.stringify({ ok: false, error: 'x' }));
     res.end(JSON.stringify(mode === 'json' ? { ok: true, text: JSON.stringify(HELLO_PLAN), json: HELLO_PLAN, backend: 'b', latency_ms: 20045 } : { ok: true, text: JSON.stringify(HELLO_PLAN) }));
   });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  const url = `http://127.0.0.1:${server.address().port}`;
+  await new Promise(r => server.listen(socketPath, r));
   try {
-    const cfg = coreModelConfig({ COMPUTER_REMOTE_BRAIN_CORE_URL: url + '/', COMPUTER_REMOTE_BRAIN_MODEL: 'vision-1', COMPUTER_REMOTE_BRAIN_PROVIDER: 'prov', COMPUTER_REMOTE_BRAIN_EFFORT: 'low', COMPUTER_REMOTE_BRAIN_CORE_TOKEN: 'tok' });
+    const cfg = coreModelConfig({ ZYLOS_DIR: root, COMPUTER_REMOTE_BRAIN_MODEL: 'vision-1', COMPUTER_REMOTE_BRAIN_PROVIDER: 'prov', COMPUTER_REMOTE_BRAIN_EFFORT: 'low' });
     assert.equal(coreModelConfig({}), null);
     const m = createCoreModel(cfg);
     const out = await m.plan({ goal: 'g', elements_text: '[1] TextField "Message"', image: { mime: 'image/png', b64: 'eA==' }, history: [], expected: null });
     assert.deepEqual(JSON.parse(out), HELLO_PLAN);
     const req = seen[0];
     assert.equal(req.url, INFER_PATH);
-    assert.equal(req.auth, 'Bearer tok');
+    assert.equal(req.headers['x-zylos-component'], 'computer-remote');
+    assert.equal(req.headers.authorization, undefined);
     assert.equal(req.body.provider, 'prov'); assert.equal(req.body.model, 'vision-1'); assert.equal(req.body.effort, 'low');
     assert.equal(req.body.response_format, 'json');
     assert.equal(req.body.timeout_ms, cfg.timeoutMs);
     assert.deepEqual(req.body.messages[0].content[1], { type: 'image_base64', media_type: 'image/png', data: 'eA==' });
     assert.match(req.body.system, /ONE JSON object/);
     mode = 'notok'; await assert.rejects(m.plan({ goal: 'g', elements_text: '', history: [] }), { code: 'model_error' });
-    mode = 'ok';
     mode = 'json'; assert.deepEqual(await m.plan({ goal: 'g', elements_text: '', history: [] }), HELLO_PLAN);
     mode = '429'; await assert.rejects(m.plan({ goal: 'g', elements_text: '', history: [] }), e => e.status === 429 && e.retryAfterMs === 2000);
     mode = '401'; await assert.rejects(m.plan({ goal: 'g', elements_text: '', history: [] }), { code: 'model_unauthorized' });
@@ -464,26 +489,13 @@ test('Core infer adapter against a mock HTTP server', async () => {
     const v = await task.start();
     assert.equal(v.state, 'passed');
     assert.equal(device.acts.length, 2);
-  } finally { server.close(); }
+  } finally {
+    await new Promise(resolve => server.close(resolve));
+    fs.rmSync(root, { recursive: true, force: true });
+  }
 });
 
 // ---------------------------------------------------------------- per-dispatch binding (momo review, 12-26)
-
-test('stop while the async gate is pending: gate finishes, nothing is dispatched', async () => {
-  let release; const pending = new Promise(r => { release = r; });
-  let entered = false;
-  const decider = async () => { entered = true; await pending; return { verdict: 'allow' }; };
-  const model = createScriptedModel([HELLO_PLAN]);
-  const { task, device } = makeTask({ model, decider });
-  const done = task.start();
-  await until(() => entered);
-  const stopped = task.stop();
-  release();
-  await stopped; const v = await done;
-  assert.equal(v.state, 'cancelled');
-  assert.equal(v.reason, 'stopped_by_user');
-  assert.equal(delivered(device), 0, 'stop that lands during the gate must win over dispatch');
-});
 
 for (const missing of ['pid', 'window_id']) {
   test(`observation without ${missing}: paused, zero dispatch (background and dry_run)`, async () => {

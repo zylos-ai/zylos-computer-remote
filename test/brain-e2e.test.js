@@ -2,6 +2,9 @@
 import test from 'node:test';
 import assert from 'node:assert/strict';
 import http from 'node:http';
+import fs from 'node:fs';
+import os from 'node:os';
+import path from 'node:path';
 import { startService, cli, SimDevice, sleep, postJSON } from './helpers.js';
 import { INFER_PATH } from '../src/lib/brain/model.js';
 
@@ -16,7 +19,7 @@ function simApp(device) {
     { ref: `ax:${state.snap}:1`, role: 'AXTextField', title: 'Message', value: state.value, depth: 1 },
     { ref: `ax:${state.snap}:2`, role: 'AXButton', title: 'Send', depth: 1 },
   ];
-  const snapshot = () => ({ snapshot_id: ++state.snap, target: { bundle_id: APP, pid: 42 }, complete: true, nodes: nodes() });
+  const snapshot = () => ({ snapshot_id: ++state.snap, target: { bundle_id: APP, pid: 42, window_id: 'axw:42:0', cg_window_id: 7 }, complete: true, nodes: nodes() });
   device.respond = (req) => {
     const a = req.actions[0];
     if (a.type === 'ax_snapshot') return { status: 'ok', executed: 1, ax_snapshot: snapshot() };
@@ -33,22 +36,29 @@ async function mockCore(handler) {
   const seen = [];
   const server = http.createServer(async (req, res) => {
     let body = ''; for await (const c of req) body += c;
-    seen.push({ url: req.url, body: JSON.parse(body) });
+    seen.push({ url: req.url, component: req.headers['x-zylos-component'], body: JSON.parse(body) });
     const out = await handler(seen.at(-1));
     res.writeHead(200, { 'Content-Type': 'application/json' });
     res.end(JSON.stringify({ ok: true, text: JSON.stringify(out), json: out }));
   });
-  await new Promise(r => server.listen(0, '127.0.0.1', r));
-  return { url: `http://127.0.0.1:${server.address().port}`, seen, close: () => new Promise(r => { server.closeAllConnections?.(); server.close(r); }) };
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), 'brain-'));
+  fs.mkdirSync(path.join(root, 'sock'));
+  await new Promise(r => server.listen(path.join(root, 'sock', 'dashboard.sock'), r));
+  return { root, seen, async close() {
+    server.closeAllConnections();
+    await new Promise(resolve => server.close(resolve));
+    fs.rmSync(root, { recursive: true, force: true });
+  } };
 }
 
 const PLAN = { actions: [{ type: 'type', element: 1, text: 'hello' }, { type: 'key', key: 'return' }],
   expected_result: 'Message shows hello', verify: { name: 'Message', value_equals: 'hello' } };
 
-test('brain e2e: one Core infer call types hello + return through the real gateway, verified from AX', async () => {
-  let gate;
+test('brain e2e: one Core infer call types hello + return through the real gateway, verified from AX', async t => {
+  let gate, release;
   const core = await mockCore(async ({ body }) => { if (gate) await gate; return body.messages[0].content[0].text.includes('Goal: wait') ? { ask_user: 'Which?' } : PLAN; });
-  const svc = await startService({ COMPUTER_REMOTE_BRAIN_CORE_URL: core.url, COMPUTER_REMOTE_BRAIN_MODEL: 'fixture-vision', COMPUTER_REMOTE_BRAIN_USER_TIMEOUT_MS: '60000' });
+  t.after(() => core.close());
+  const svc = await startService({ ZYLOS_DIR: core.root, COMPUTER_REMOTE_BRAIN_MODEL: 'fixture-vision', COMPUTER_REMOTE_BRAIN_USER_TIMEOUT_MS: '60000' });
   const device = new SimDevice({ baseURL: svc.deviceURL });
   const headers = { 'X-Computer-Remote-Token': svc.token() };
   try {
@@ -65,10 +75,11 @@ test('brain e2e: one Core infer call types hello + return through the real gatew
     assert.equal(device.requests.filter(r => ['ax_type', 'act_window'].includes(r.actions[0].type)).length, 0);
 
     // background run.
-    const run = await cli(svc, ['brain', 'start', '--goal', 'type hello into Message and press return', '--app', APP, '--wait']);
+    const run = await cli(svc, ['brain', 'start', '--goal', 'type hello into Message and press return', '--app', APP, '--window', '7', '--wait']);
     assert.equal(run.code, 0, run.stderr);
     assert.equal(run.json.state, 'passed', JSON.stringify(run.json));
     assert.equal(run.json.counters.model_calls, 1);
+    assert.equal(run.json.target.window_id, 7);
     assert.equal(run.json.goal_verified.by, 'local_ax');
     assert.equal(state.value, 'hello');
     assert.deepEqual(state.pressed, [{ type: 'press', key: 'return' }]);
@@ -76,6 +87,7 @@ test('brain e2e: one Core infer call types hello + return through the real gatew
     assert.match(typed.actions[0].ref, /^ax:\d+:1$/, 'element index resolved to the Mac ref by the gateway');
     assert.equal(core.seen.length, 2);
     assert.equal(core.seen[1].url, INFER_PATH);
+    assert.equal(core.seen[1].component, 'computer-remote');
     assert.equal(core.seen[1].body.model, 'fixture-vision');
     assert.equal(core.seen[1].body.messages[0].content.length, 1, 'elements-only: no image sent');
     assert.doesNotMatch(svc.logs(), /hello/, 'typed text never logged');
@@ -96,7 +108,7 @@ test('brain e2e: one Core infer call types hello + return through the real gatew
     assert.equal(st.state, 'cancelled');
 
     // stop while the model is thinking: zero input.
-    let release; gate = new Promise(r => { release = r; });
+    gate = new Promise(r => { release = r; });
     const before = device.requests.filter(r => ['ax_type', 'act_window'].includes(r.actions[0].type)).length;
     const slow = await postJSON(`${svc.agentURL}/v1/brain/tasks`, { goal: 'type hello again', target_app: APP }, headers);
     for (let i = 0; i < 100 && core.seen.length < 4; i++) await sleep(20);
@@ -110,14 +122,15 @@ test('brain e2e: one Core infer call types hello + return through the real gatew
     const unknown = await cli(svc, ['brain', 'status', 'nope']);
     assert.notEqual(unknown.code, 0);
   } finally {
+    release?.();
     device.close();
     await svc.stop();
-    await core.close();
+    fs.rmSync(svc.dir, { recursive: true, force: true });
   }
 });
 
 test('brain e2e: without a configured model only the fast path runs; others fail with model_unavailable', async () => {
-  const svc = await startService({ COMPUTER_REMOTE_BRAIN_CORE_URL: '', COMPUTER_REMOTE_BRAIN_MODEL: '' });
+  const svc = await startService({ COMPUTER_REMOTE_BRAIN_MODEL: '' });
   const device = new SimDevice({ baseURL: svc.deviceURL });
   try {
     await device.pair((await cli(svc, ['pair-code'])).json.code);
@@ -135,6 +148,7 @@ test('brain e2e: without a configured model only the fast path runs; others fail
   } finally {
     device.close();
     await svc.stop();
+    fs.rmSync(svc.dir, { recursive: true, force: true });
   }
 });
 
