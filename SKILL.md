@@ -69,6 +69,29 @@ Use `--device` when selection is ambiguous. Output is JSON: exit 0 means the
 request completed, exit 2 means a non-ok device result, exit 1 means usage or
 transport failure. Inspect the result; success alone does not prove UI effect.
 
+## Application screenshots
+
+Use `screenshot --app BUNDLE` to see the target app, including its visible
+popups. On clients advertising `app_capture_stream_v1`, an app-filtered
+ScreenCaptureKit stream can serve successive requests. For a standalone
+bound action, omit `--no-screenshot` to receive the app picture with the
+action receipt. For other actions pass `--app BUNDLE` explicitly.
+`screenshot.capture_source: "app_stream"` identifies a frame from the app stream.
+An app image without that field on a stream-capable client indicates the
+app-only composite fallback.
+
+App screenshots help identify the next window. Obtain an exact, actionable
+window observation before sending `act_window`. An app screenshot can omit
+another app’s overlay at the same point. For a separately planned foreground
+click, pass the pixel coordinates of the fresh screenshot without rescaling.
+A `foreground_target_changed` refusal with `not_sent` can mean the actual
+desktop point belongs to another app. Confirm that the intended window is
+unobstructed before planning a new foreground action. After input, check the
+top-level `screenshot_error.code` for capture failures even when the result has
+`ok: true` and includes an input receipt. Remote reports `capture_failed` when
+the client supplies a missing or invalid error code. Inspect the receipt and
+get a new observation before deciding the next step.
+
 ## Select the macOS account as well as the computer
 
 `devices` includes nullable `macos_user` / `macos_uid` for the client's login
@@ -563,8 +586,10 @@ node $C act '[{"type":"observe_window","handle":"RETURNED_HANDLE"}]' --device DE
 node $C act '[{"type":"act_window","handle":"RETURNED_HANDLE","observation_id":"FRESH_OBSERVATION_ID","action":{"type":"click","x":120,"y":80}}]' --device DEVICE_ID --no-screenshot
 ```
 
-`--no-screenshot` suppresses the optional whole-desktop post-batch capture;
-`observe_window` still returns its own exact-window observation screenshot.
+`--no-screenshot` suppresses the optional post-batch screenshot. On clients
+advertising `app_capture_stream_v1`, the optional screenshot for a standalone
+bound `act_window` is app-scoped. `observe_window` still returns its own
+exact-window observation screenshot.
 Do not send a sequence of input actions on one observation. Use a fresh
 observation for each `act_window`.
 
