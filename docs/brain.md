@@ -176,7 +176,7 @@ whether an image was sent. Brain dispatches also appear in the normal operation 
 - Return/Enter is allowed (fast path and plans); in chat apps it may send. The gate only catches
   risk words on the focused element, not app semantics of Return.
 - Pixel risk checks need AX frames; without them a pixel click is gated by rules only.
-- After pixel click approval, screenshot bytes may change even when the AX snapshot is truncated. Only the returned AX nodes are compared, so changes in omitted content may go undetected (for example, a different item can appear at the same position under an identically named control).
+- When the AX snapshot is truncated (`complete: false`), Brain checks only the returned nodes after approval, so changes outside the snapshot can go undetected. If the target control, coordinate mapping and returned nodes still match, Brain sends the approved click.
 - No image downscaling on the Remote side (no image library); `coords.js` already supports a
   downscaled image once one is produced.
 - Key/scroll actions need a fresh `observe_window` (one capture) per action to get an observation id.
