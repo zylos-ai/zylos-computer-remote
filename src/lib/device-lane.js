@@ -260,6 +260,7 @@ export function createDeviceLane({ cfg, store, codes, limiter, hub, log, enrollm
       });
       if (!conn.send('auth_ok', {
         ...(d.pairing_source === 'manual' && cfg.manualAgentName ? { agent_name: cfg.manualAgentName } : {}),
+        remote_version: cfg.version,
         heartbeat_s: Math.max(1, Math.round(cfg.heartbeatMs / 1000)),
         policy: { max_batch: cfg.maxBatch, call_timeout_s: Math.round(cfg.callTimeoutMs / 1000) },
         capabilities: { command_exec_v1: true, command_exec_stdin_v1: true, app_authorization_events_v1: hub.grantEvents.notifier.available === true, screenshot_v1: { max_bytes: 12 << 20 }, transfer_v1: false, file_transfer_v1: { max_file_bytes: 100 * 1024 * 1024, chunk_bytes: 64 * 1024 } },
