@@ -2,7 +2,9 @@
 
 Direct device gateway for the **Coco Computer Use** macOS menu-bar client
 (`coco-computer-use-mac`). The Mac sends device traffic directly to this Zylos host, and the local agent drives it with
-`scripts/computer.js` (screenshot / click / type / keys / apps).
+`zylos component exec computer-remote -- computer-remote …` (screenshot / click / type / keys / apps).
+Use this entry point in Host and Sandbox modes. On older Host-only Core versions
+without component exec, run `node scripts/computer.js …` from the component directory.
 
 ```
 Mac app ──WSS──> Cloudflare ─> Caddy /computer-remote/* (strip prefix)
@@ -20,7 +22,11 @@ The device lane speaks the cws-connect device-gateway wire protocol unchanged
 timeout 15 s, call timeout 120 s, max batch 10, 60 actions/min per session,
 session idle 10 min.
 
-State is a JSON file (`~/zylos/components/computer-remote/devices.json`, 0600).
+The service and CLI use `$ZYLOS_DIR/components/computer-remote/` for pairing
+state and credentials (default root `~/zylos`). Core mounts that same directory
+in Sandbox mode. Screenshots go to `workspace/share/computer-remote/screenshots/`
+under the host root with mode 0600. The next capture prunes shots older than
+30 minutes. Use the path returned by the CLI.
 Pairing codes are in memory only (SHA-256), one-shot, 10 min TTL; bad codes
 are limited to 10 per client IP and 50 overall per 10 min.
 
@@ -89,13 +95,13 @@ and its own acknowledgment.
 ## Usage and tests
 
 Experimental Computer Use Brain (goal-level tasks with a safety gate and an evidence
-ledger, `computer.js brain …`, `POST /v1/brain/tasks`): see `docs/brain.md`.
+ledger, `zylos component exec computer-remote -- computer-remote brain …`, `POST /v1/brain/tasks`): see `docs/brain.md`.
 
 See `SKILL.md` for agent usage. Tests: `npm test` (JS simulated device +
 cws-connect Go `cmd/fake-device`, built from `feat/computer-use-device-gateway`;
 the Go test is skipped when Go or the repo is unavailable).
 
-Version 0.1.5 adds `computer.js diagnostics --device DEVICE_ID` and
+Version 0.1.5 adds `zylos component exec computer-remote -- computer-remote diagnostics --device DEVICE_ID` and
 `GET /v1/diagnostics?device=DEVICE_ID` on the authenticated loopback agent lane.
 It negotiates `updater_diagnostics_v1` and returns a cached, structured updater
 snapshot rather than arbitrary client logs. Reading it triggers no update check,
@@ -142,7 +148,7 @@ peer contract files. The shared-contract test enforces byte equality against
 those files; without the override it retains the legacy workspace peer lookup.
 This avoids treating an unrelated older checkout as the release's client source.
 
-Authenticated operation memory is available through `computer.js history` and
+Authenticated operation memory is available through `zylos component exec computer-remote -- computer-remote history` and
 `GET /v1/history`. It retains bounded private action-kind/receipt/timing metadata
 per paired device, never raw input, clipboard, scene content or reusable handles.
 History can guide the next method choice; every entry explicitly denies replay
@@ -179,5 +185,5 @@ or authorization revision changes. The notification advises the agent to
 verify that the original task is active and obtain fresh observation. It
 cannot authorize or replay an action or clear a control barrier.
 
-Use `computer.js authorization-events` to inspect availability and bounded
+Use `zylos component exec computer-remote -- computer-remote authorization-events` to inspect availability and bounded
 recent notification outcomes on the authenticated loopback agent lane.

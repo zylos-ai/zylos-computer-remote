@@ -23,8 +23,12 @@ function int(name, def) {
   return n;
 }
 
+export function zylosDir() {
+  return process.env.ZYLOS_DIR || path.join(os.homedir(), 'zylos');
+}
+
 export function dataDir() {
-  return process.env.COMPUTER_REMOTE_DATA_DIR || path.join(os.homedir(), 'zylos/components/computer-remote');
+  return process.env.COMPUTER_REMOTE_DATA_DIR || path.join(zylosDir(), 'components/computer-remote');
 }
 
 function manualAgentName(dir) {

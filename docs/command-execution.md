@@ -14,9 +14,9 @@ interpreted by a shell. Shell syntax requires explicitly requesting an installed
 shell executable and its arguments. Pipe stdin is optional on clients advertising command_exec_stdin_v1. PTY is unsupported.
 
 ```sh
-node scripts/computer.js exec '{"op":"start","execution_id":"NEW-UUID","executable":"node","argv":["-e","console.log(1+1)"],"cwd":"/absolute/authorized/workspace"}' --device DEVICE_ID
-node scripts/computer.js exec '{"op":"status","execution_id":"SAME-UUID"}' --device DEVICE_ID
-node scripts/computer.js exec '{"op":"cancel","execution_id":"SAME-UUID"}' --device DEVICE_ID
+zylos component exec computer-remote -- computer-remote exec '{"op":"start","execution_id":"NEW-UUID","executable":"node","argv":["-e","console.log(1+1)"],"cwd":"/absolute/authorized/workspace"}' --device DEVICE_ID
+zylos component exec computer-remote -- computer-remote exec '{"op":"status","execution_id":"SAME-UUID"}' --device DEVICE_ID
+zylos component exec computer-remote -- computer-remote exec '{"op":"cancel","execution_id":"SAME-UUID"}' --device DEVICE_ID
 ```
 
 Generate a new UUID for a new intentional execution. Never retry a start after

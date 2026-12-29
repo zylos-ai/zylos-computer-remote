@@ -36,7 +36,7 @@
  *   --timing [--timing-workflow UUID]             add safe CLI phase measurements
  *   timing-summary                                summarize timing-only NDJSON on stdin
  *
- * Output is JSON on stdout. Screenshots are saved to a private temp file
+ * Output is JSON on stdout. Screenshots are saved to a private screenshot file
  * (0600) and only the path + size are printed; base64 never reaches stdout.
  * Exit codes: 0 ok, 2 the Mac answered with a non-ok status, 1 usage/transport error.
  */

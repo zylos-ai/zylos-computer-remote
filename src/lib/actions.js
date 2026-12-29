@@ -12,9 +12,10 @@ import { exactCaptureMetadata, exactCaptureFailure, exactCaptureDiagnostics } fr
 // scroll_direction, ...) are mapped onto them.
 
 import fs from 'node:fs';
+import { randomUUID } from 'node:crypto';
 import { validateElementFields, validateScreenshotOptions } from './compact-observe.js';
 import { maskedCaptureMetadata } from './masked-capture-metadata.js';
-import os from 'node:os';
+import { zylosDir } from './config.js';
 import path from 'node:path';
 import { WINDOW_ACTIONS, normalizeWindowAction, requiredWindowCapabilities, rejectUnboundScrollPosition } from './window-actions.js';
 import { interactionPolicy, safeNativeOutcomes, safePhaseTiming, keyboardTimingSteps } from './diagnostics.js';
@@ -363,14 +364,21 @@ const GUIDANCE = {
 };
 
 export function screenshotDir() {
-  return process.env.COMPUTER_REMOTE_SHOT_DIR || path.join(os.tmpdir(), `zylos-computer-remote-${process.getuid?.() ?? 'u'}`);
+  if (process.env.COMPUTER_REMOTE_SHOT_DIR) return process.env.COMPUTER_REMOTE_SHOT_DIR;
+  // Core exec starts the CLI in the host-visible share. Inside the sandbox
+  // ZYLOS_DIR is /zylos, while the share keeps its original host path.
+  const suffix = path.join('workspace', 'share', 'computer-remote');
+  const cwd = process.cwd();
+  const share = cwd.endsWith(path.sep + suffix) ? cwd : path.join(zylosDir(), suffix);
+  return path.join(share, 'screenshots');
 }
 
 function pruneOldShots(dir, now = Date.now()) {
   try {
     for (const f of fs.readdirSync(dir)) {
+      if (!/^shot-\d+-[A-Za-z0-9_-]+\.(png|jpg)$/.test(f)) continue;
       const fp = path.join(dir, f);
-      try { if (now - fs.statSync(fp).mtimeMs > SHOT_TTL_MS) fs.unlinkSync(fp); } catch { /* ignore */ }
+      try { if (now - fs.lstatSync(fp).mtimeMs > SHOT_TTL_MS) fs.unlinkSync(fp); } catch { /* ignore */ }
     }
   } catch { /* dir missing */ }
 }
@@ -378,14 +386,15 @@ function pruneOldShots(dir, now = Date.now()) {
 export function saveScreenshot(shot, callId) {
   const dir = screenshotDir();
   fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  if (!fs.lstatSync(dir).isDirectory()) throw bad('refusing a symlink as the screenshot directory');
   pruneOldShots(dir);
   const ext = /jpe?g/i.test(shot.mime || '') ? 'jpg' : 'png';
   const safeId = String(callId || 'shot').replace(/[^A-Za-z0-9_-]/g, '').slice(0, 40) || 'shot';
-  const file = path.join(dir, `${Date.now()}-${safeId}.${ext}`);
+  const file = path.join(dir, `shot-${Date.now()}-${safeId}-${randomUUID()}.${ext}`);
   if (typeof shot.b64 !== 'string') throw bad('screenshot payload is missing');
   const bytes = Buffer.from(shot.b64, 'base64');
   if (bytes.length > MAX_SCREENSHOT_BYTES) throw bad(`screenshot exceeds ${MAX_SCREENSHOT_BYTES} bytes`);
-  fs.writeFileSync(file, bytes, { mode: 0o600 });
+  fs.writeFileSync(file, bytes, { mode: 0o600, flag: 'wx' });
   return file;
 }
 

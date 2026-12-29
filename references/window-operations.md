@@ -117,29 +117,29 @@ block as a blind script. `$C` is the CLI path and `DEVICE_ID` is the selected de
 
 ```bash
 # Read current foreground and app readiness; save the returned frontmost_app.
-node $C apps --device DEVICE_ID
+zylos component exec computer-remote -- computer-remote apps --device DEVICE_ID
 # Where accessible, save the original window binding/identity before activation.
-node $C act '[{"type":"get_window","bundle_id":"ORIGINAL_BUNDLE"}]' --device DEVICE_ID --no-screenshot
+zylos component exec computer-remote -- computer-remote act '[{"type":"get_window","bundle_id":"ORIGINAL_BUNDLE"}]' --device DEVICE_ID --no-screenshot
 
 # After inspecting the original background/read-only miss or not_sent refusal:
-node $C act '{"interaction_policy":"background_preferred","target_app":"TARGET_BUNDLE","actions":[{"type":"focus_app","bundle_id":"TARGET_BUNDLE"}]}' --device DEVICE_ID --no-screenshot
-node $C act '[{"type":"get_window","bundle_id":"TARGET_BUNDLE"}]' --device DEVICE_ID --no-screenshot
-node $C act '[{"type":"observe_window","handle":"NEW_FOREGROUND_HANDLE"}]' --device DEVICE_ID --no-screenshot
+zylos component exec computer-remote -- computer-remote act '{"interaction_policy":"background_preferred","target_app":"TARGET_BUNDLE","actions":[{"type":"focus_app","bundle_id":"TARGET_BUNDLE"}]}' --device DEVICE_ID --no-screenshot
+zylos component exec computer-remote -- computer-remote act '[{"type":"get_window","bundle_id":"TARGET_BUNDLE"}]' --device DEVICE_ID --no-screenshot
+zylos component exec computer-remote -- computer-remote act '[{"type":"observe_window","handle":"NEW_FOREGROUND_HANDLE"}]' --device DEVICE_ID --no-screenshot
 # Inspect this NEW observation to confirm capture/control/receiver readiness.
 
 # Only if current evidence permits restoring the original foreground choice:
-node $C act '{"interaction_policy":"background_preferred","target_app":"ORIGINAL_BUNDLE","actions":[{"type":"focus_app","bundle_id":"ORIGINAL_BUNDLE"}]}' --device DEVICE_ID --no-screenshot
-node $C act '[{"type":"get_window","bundle_id":"ORIGINAL_BUNDLE"}]' --device DEVICE_ID --no-screenshot
-node $C act '[{"type":"observe_window","handle":"NEW_ORIGINAL_HANDLE"}]' --device DEVICE_ID --no-screenshot
+zylos component exec computer-remote -- computer-remote act '{"interaction_policy":"background_preferred","target_app":"ORIGINAL_BUNDLE","actions":[{"type":"focus_app","bundle_id":"ORIGINAL_BUNDLE"}]}' --device DEVICE_ID --no-screenshot
+zylos component exec computer-remote -- computer-remote act '[{"type":"get_window","bundle_id":"ORIGINAL_BUNDLE"}]' --device DEVICE_ID --no-screenshot
+zylos component exec computer-remote -- computer-remote act '[{"type":"observe_window","handle":"NEW_ORIGINAL_HANDLE"}]' --device DEVICE_ID --no-screenshot
 # Check frontmost_app AND the original window/receiver state. App activation
 # alone is not proof the exact old window was restored. Preserve user choice.
 
 # Rebind/observe the target AFTER restoration, while it is in background.
-node $C act '[{"type":"get_window","bundle_id":"TARGET_BUNDLE"}]' --device DEVICE_ID --no-screenshot
-node $C act '[{"type":"observe_window","handle":"NEW_BACKGROUND_HANDLE"}]' --device DEVICE_ID --no-screenshot
+zylos component exec computer-remote -- computer-remote act '[{"type":"get_window","bundle_id":"TARGET_BUNDLE"}]' --device DEVICE_ID --no-screenshot
+zylos component exec computer-remote -- computer-remote act '[{"type":"observe_window","handle":"NEW_BACKGROUND_HANDLE"}]' --device DEVICE_ID --no-screenshot
 # Plan a NEW action from that observation; substitute the newly mapped points.
-node $C act '[{"type":"act_window","handle":"NEW_BACKGROUND_HANDLE","observation_id":"NEW_BACKGROUND_OBSERVATION_ID","action":{"type":"scroll","x":120,"y":80,"delta_y":100}}]' --device DEVICE_ID --no-screenshot
-node $C act '[{"type":"observe_window","handle":"NEW_BACKGROUND_HANDLE"}]' --device DEVICE_ID --no-screenshot
+zylos component exec computer-remote -- computer-remote act '[{"type":"act_window","handle":"NEW_BACKGROUND_HANDLE","observation_id":"NEW_BACKGROUND_OBSERVATION_ID","action":{"type":"scroll","x":120,"y":80,"delta_y":100}}]' --device DEVICE_ID --no-screenshot
+zylos component exec computer-remote -- computer-remote act '[{"type":"observe_window","handle":"NEW_BACKGROUND_HANDLE"}]' --device DEVICE_ID --no-screenshot
 ```
 
 The example scroll is a new task step, not a replay of the action that exposed the
@@ -157,8 +157,8 @@ and shared foreground resource yield checks.
 
 ## Discovery and operation fields
 
-Call `computer.js devices`, `capabilities`, or `apps` for readiness and discovery.
-Use `computer.js act` with at most 10 top-level actions per call. A window bind,
+Call `zylos component exec computer-remote -- computer-remote devices`, `capabilities`, or `apps` for readiness and discovery.
+Use `zylos component exec computer-remote -- computer-remote act` with at most 10 top-level actions per call. A window bind,
 observation and mutation normally require separate calls because later calls
 must use the values returned by earlier calls.
 

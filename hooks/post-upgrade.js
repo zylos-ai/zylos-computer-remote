@@ -6,9 +6,9 @@
 
 import fs from 'fs';
 import path from 'path';
-import os from 'os';
+import { dataDir } from '../src/lib/config.js';
 
-const DATA_DIR = path.join(os.homedir(), 'zylos/components/computer-remote');
+const DATA_DIR = dataDir();
 if (fs.existsSync(DATA_DIR)) {
   fs.chmodSync(DATA_DIR, 0o700);
   for (const f of ['devices.json', 'agent.token', 'agent.port']) {
