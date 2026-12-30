@@ -53,7 +53,8 @@ describe('computer-remote e2e (JS simulated device)', () => {
     const r = await dev.connect();
     assert.ok(r.authOK, `closed ${r.closeCode}`);
     assert.equal(r.authOK.v, 1);
-    assert.equal(r.authOK.remote_version, '0.1.10');
+    const manifest = JSON.parse(fs.readFileSync(new URL('../package.json', import.meta.url), 'utf8'));
+    assert.equal(r.authOK.remote_version, manifest.version);
     assert.equal(r.authOK.heartbeat_s, 1); // 300ms rounds to the 1s floor
     assert.deepEqual(r.authOK.policy, { max_batch: 10, call_timeout_s: 120 });
     await sleep(100);
