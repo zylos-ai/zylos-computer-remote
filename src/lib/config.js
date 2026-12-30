@@ -14,6 +14,7 @@
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
+import packageJson from '../../package.json' with { type: 'json' };
 
 function int(name, def) {
   const v = process.env[name];
@@ -43,6 +44,7 @@ function manualAgentName(dir) {
 export function loadConfig() {
   const dir = dataDir();
   return {
+    version: packageJson.version,
     host: '127.0.0.1',
     devicePort: int('COMPUTER_REMOTE_DEVICE_PORT', 3804),
     agentPort: int('COMPUTER_REMOTE_AGENT_PORT', 3805),
