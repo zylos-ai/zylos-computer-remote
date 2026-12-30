@@ -328,6 +328,16 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
       if (r.error) return { device_id: d.device_id, status_code: r.error === 'device_timeout' ? 504 : 503, body: { error: r.error, ...transportFailureEvidence(r) } };
       return { device_id: d.device_id, status_code: mapResultStatus(r.result?.status), body: r.result };
     }
+    if (body.action === 'computer.reset_input_session') {
+      const session = hub.session(d.device_id, 0, now());
+      if (session.rateLimited) return { device_id: d.device_id, status_code: 429, body: { error: 'rate_limited' } };
+      const r = await hub.dispatch(d.device_id, {
+        call_id: crypto.randomUUID(), session_id: session.id,
+        principal: { authenticated: true, user_id: 'local-agent', session_id: session.id },
+      }, 'control.reset_input_session');
+      if (r.error) return { device_id: d.device_id, status_code: r.error === 'device_timeout' ? 504 : 503, body: { error: r.error, ...transportFailureEvidence(r) } };
+      return { device_id: d.device_id, status_code: mapResultStatus(r.result?.status), body: r.result };
+    }
     if (body.action === 'computer.capabilities') {
       const c = hub.live(d.device_id);
       return { device_id: d.device_id, status_code: c ? 200 : 503, body: c
