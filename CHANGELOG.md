@@ -1,6 +1,12 @@
 # Changelog
 
-## [Unreleased]
+## [0.1.11]
+
+Paired with OpenMax Computer Use 0.1.21.
+
+- Advertise the Remote version during device handshake.
+- Provide an authenticated reset for safe input session recovery when the paired client confirms cleanup.
+- Keep pairing, device connections and CLI output usable with Core sandbox mode.
 
 - Add goal-level `brain` task routes and CLI commands. The component uses Core inference with the automatically granted `infer.use` permission. Set `COMPUTER_REMOTE_BRAIN_MODEL` to enable model tasks (see [docs/brain.md](docs/brain.md)). On macOS, model tasks require a Core version with [zylos-core#2396](https://github.com/zylos-ai/zylos-core/pull/2396).
 - Report app stream screenshot provenance and bounded post-action capture errors alongside input receipts.
