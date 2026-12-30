@@ -1,5 +1,6 @@
 const path = require('path');
 const os = require('os');
+const root = process.env.ZYLOS_DIR || path.join(os.homedir(), 'zylos');
 
 // Boot-durable registration is via ~/zylos/pm2/ecosystem.config.cjs (core reads
 // only that file on resurrect); this file is the entry the component manager
@@ -9,15 +10,15 @@ module.exports = {
   apps: [{
     name: 'zylos-computer-remote',
     script: 'src/index.js',
-    cwd: path.join(os.homedir(), 'zylos/.claude/skills/computer-remote'),
+    cwd: path.join(root, '.claude/skills/computer-remote'),
     env: {
       NODE_ENV: 'production',
     },
     autorestart: true,
     max_restarts: 10,
     restart_delay: 5000,
-    error_file: path.join(os.homedir(), 'zylos/components/computer-remote/logs/error.log'),
-    out_file: path.join(os.homedir(), 'zylos/components/computer-remote/logs/out.log'),
+    error_file: path.join(root, 'components/computer-remote/logs/error.log'),
+    out_file: path.join(root, 'components/computer-remote/logs/out.log'),
     log_date_format: 'YYYY-MM-DD HH:mm:ss',
   }],
 };

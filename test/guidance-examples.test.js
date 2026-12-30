@@ -6,7 +6,7 @@ import { actParams } from '../scripts/computer.js';
 test('foreground preparation guidance uses legal separate calls and a fresh background observation for new input', () => {
   const text = fs.readFileSync(new URL('../references/window-operations.md', import.meta.url), 'utf8');
   const section = text.split('## Brief foreground preparation, then return to background')[1].split('## Discovery and operation fields')[0];
-  const commands = [...section.matchAll(/^node \$C act '([^']+)' --device DEVICE_ID --no-screenshot$/gm)];
+  const commands = [...section.matchAll(/^zylos component exec computer-remote -- computer-remote act '([^']+)' --device DEVICE_ID --no-screenshot$/gm)];
   assert.equal(commands.length, 11);
   const calls = commands.map(match => actParams(match[1], { noShot: true }).params);
   for (const call of calls) {

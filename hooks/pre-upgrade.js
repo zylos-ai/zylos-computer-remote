@@ -6,9 +6,9 @@
 
 import fs from 'fs';
 import path from 'path';
-import os from 'os';
+import { dataDir } from '../src/lib/config.js';
 
-const file = path.join(os.homedir(), 'zylos/components/computer-remote/devices.json');
+const file = path.join(dataDir(), 'devices.json');
 if (fs.existsSync(file)) {
   try {
     JSON.parse(fs.readFileSync(file, 'utf8'));

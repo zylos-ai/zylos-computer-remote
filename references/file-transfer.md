@@ -8,9 +8,9 @@ directory in a local Mac prompt; the request never supplies a host path or write
 permission. Existing local grants and all transfer rules below remain unchanged.
 
 ```bash
-node "$C" files request-root --request-id UUID --reason "Read this month's reimbursement invoices" --device DEVICE_ID
-node "$C" files request-status UUID --device DEVICE_ID
-node "$C" files request-cancel UUID --device DEVICE_ID
+zylos component exec computer-remote -- computer-remote files request-root --request-id UUID --reason "Read this month's reimbursement invoices" --device DEVICE_ID
+zylos component exec computer-remote -- computer-remote files request-status UUID --device DEVICE_ID
+zylos component exec computer-remote -- computer-remote files request-cancel UUID --device DEVICE_ID
 ```
 
 Generate one UUID for the intended request before sending it and retain it.
@@ -37,12 +37,15 @@ owner first allows directories in the local client settings. The agent can
 then list and read within those directories without a per-file picker. A
 screen/app grant does not grant file access. No roots are allowed by default.
 
+Core runs these commands in `~/zylos/workspace/share/computer-remote/`.
+Use a bare filename for `--output` and read the result there. Before a push,
+place the authorized source file in that directory and pass its filename.
+
 ```bash
-C=~/zylos/.claude/skills/computer-remote/scripts/computer.js
-node "$C" files roots --device DEVICE_ID
-node "$C" files list --root ROOT_ID --device DEVICE_ID
-node "$C" files list subdirectory --root ROOT_ID --device DEVICE_ID
-node "$C" files pull subdirectory/report.pdf --root ROOT_ID --device DEVICE_ID --output /absolute/agent/path/report.pdf
+zylos component exec computer-remote -- computer-remote files roots --device DEVICE_ID
+zylos component exec computer-remote -- computer-remote files list --root ROOT_ID --device DEVICE_ID
+zylos component exec computer-remote -- computer-remote files list subdirectory --root ROOT_ID --device DEVICE_ID
+zylos component exec computer-remote -- computer-remote files pull subdirectory/report.pdf --root ROOT_ID --device DEVICE_ID --output report.pdf
 ```
 
 Use only root IDs returned for that device. Paths are relative to the selected
@@ -93,7 +96,7 @@ grant for the selected root. `files roots` reports `permissions:["read"]` or
 or existing read grant implies write authority.
 
 ```bash
-node "$C" files push /absolute/agent/source/report.pdf --root WRITE_ROOT_ID --path incoming/report.pdf --device DEVICE_ID
+zylos component exec computer-remote -- computer-remote files push report.pdf --root WRITE_ROOT_ID --path incoming/report.pdf --device DEVICE_ID
 ```
 
 The destination is a relative path in an existing authorized directory; uploads

@@ -8,9 +8,9 @@
 
 import fs from 'fs';
 import path from 'path';
-import os from 'os';
+import { dataDir } from '../src/lib/config.js';
 
-const DATA_DIR = path.join(os.homedir(), 'zylos/components/computer-remote');
+const DATA_DIR = dataDir();
 const DIRS = [DATA_DIR, path.join(DATA_DIR, 'logs')];
 
 for (const dir of DIRS) {
@@ -20,5 +20,5 @@ for (const dir of DIRS) {
 
 console.log('[post-install] Data directory ready:', DATA_DIR);
 console.log('[post-install] Next: issue a pairing code for the owner\'s Mac:');
-console.log('[post-install]   node ~/zylos/.claude/skills/computer-remote/scripts/computer.js pair-code');
+console.log('[post-install]   zylos component exec computer-remote -- computer-remote pair-code');
 console.log('[post-install] Complete!');

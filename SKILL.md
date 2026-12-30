@@ -8,10 +8,14 @@ description: >-
   desktop app on the owner's Mac (WeChat, Slack, Finder, Notes, Excel, Keynote,
   any native app or a browser window there), or the owner says "on my Mac /
   on my computer / look at my screen / 帮我在电脑上…". Also use to pair a new Mac
-  (pair-code) or check whether it is online (devices). CLI: scripts/computer.js.
+  (pair-code) or check whether it is online (devices). CLI: zylos component exec computer-remote -- computer-remote.
   Service: pm2 zylos-computer-remote.
 type: capability
+bin:
+  computer-remote: scripts/computer.js
 sandbox:
+  public_web:
+    routes: [/computer-remote]
   dashboard_api:
     - action: infer.use
 lifecycle:
@@ -48,7 +52,10 @@ dependencies: []
 
 # Computer Remote — operate the owner's Mac
 
-Use the paired OpenMax Computer Use menu-bar client through `scripts/computer.js`.
+Use the paired OpenMax Computer Use menu-bar client through
+`zylos component exec computer-remote -- computer-remote` in both Host and Sandbox modes.
+On older Host-only Core versions without component exec, use
+`node ~/zylos/.claude/skills/computer-remote/scripts/computer.js` instead.
 
 **Compatibility:** desktop 0.1.14 displays optional manual Agent names supplied by
 gateway 0.1.7. Existing operations remain capability-negotiated through the
@@ -58,16 +65,19 @@ An offline device can report a stale client version and omits live pause/permiss
 fields. Do not infer that missing pause fields mean the device is unpaused.
 
 ```bash
-C=~/zylos/.claude/skills/computer-remote/scripts/computer.js
-node $C devices
-node $C capabilities --device DEVICE_ID
-node $C apps --device DEVICE_ID
-node $C act '<json actions>' --device DEVICE_ID --no-screenshot
+zylos component exec computer-remote -- computer-remote devices
+zylos component exec computer-remote -- computer-remote capabilities --device DEVICE_ID
+zylos component exec computer-remote -- computer-remote apps --device DEVICE_ID
+zylos component exec computer-remote -- computer-remote act '<json actions>' --device DEVICE_ID --no-screenshot
 ```
 
 Use `--device` when selection is ambiguous. Output is JSON: exit 0 means the
 request completed, exit 2 means a non-ok device result, exit 1 means usage or
 transport failure. Inspect the result; success alone does not prove UI effect.
+
+Core runs the CLI in `~/zylos/workspace/share/computer-remote/`. Read screenshots
+from the returned path under `screenshots/`. For file transfers, use a bare
+filename for `files pull PATH --root ROOT_ID --output NAME` and put upload sources in the share first.
 
 ## Application screenshots
 
@@ -131,11 +141,11 @@ Inspect `devices` for `command_exec_v1`; pipe input additionally requires
 `command_exec_stdin_v1`. Always select the exact device explicitly.
 
 ```bash
-node "$C" exec '{"op":"start","execution_id":"NEW-UUID","executable":"node","argv":["-e","process.stdin.pipe(process.stdout)"],"cwd":"/tmp","stdin_mode":"pipe"}' --device DEVICE_ID
-node "$C" exec '{"op":"status","execution_id":"SAME-UUID"}' --device DEVICE_ID
-node "$C" exec '{"op":"input","execution_id":"SAME-UUID","input_id":"NEW-INPUT-UUID","data":"hello\n"}' --device DEVICE_ID
-node "$C" exec '{"op":"input","execution_id":"SAME-UUID","input_id":"ANOTHER-INPUT-UUID","data":"","eof":true}' --device DEVICE_ID
-node "$C" exec '{"op":"cancel","execution_id":"SAME-UUID"}' --device DEVICE_ID
+zylos component exec computer-remote -- computer-remote exec '{"op":"start","execution_id":"NEW-UUID","executable":"node","argv":["-e","process.stdin.pipe(process.stdout)"],"cwd":"/tmp","stdin_mode":"pipe"}' --device DEVICE_ID
+zylos component exec computer-remote -- computer-remote exec '{"op":"status","execution_id":"SAME-UUID"}' --device DEVICE_ID
+zylos component exec computer-remote -- computer-remote exec '{"op":"input","execution_id":"SAME-UUID","input_id":"NEW-INPUT-UUID","data":"hello\n"}' --device DEVICE_ID
+zylos component exec computer-remote -- computer-remote exec '{"op":"input","execution_id":"SAME-UUID","input_id":"ANOTHER-INPUT-UUID","data":"","eof":true}' --device DEVICE_ID
+zylos component exec computer-remote -- computer-remote exec '{"op":"cancel","execution_id":"SAME-UUID"}' --device DEVICE_ID
 ```
 
 Status returns cumulative bounded output while running; inspect new output before
@@ -164,9 +174,9 @@ for limits, no-replay and output/privacy details.
 Cuts observe-only round trips and image reads. Fully optional; legacy calls are unchanged.
 
 ```bash
-node $C act '[{"type":"ax_snapshot"}]' --app BUNDLE --observe ax   # numbered text, no image
-node $C act '[{"type":"ax_action","action":"focus","element":7,"snapshot_id":42},{"type":"type","element":7,"text":"hi","snapshot_id":42}]' --app BUNDLE --observe ax
-node $C screenshot --shot-edge 960 --jpeg=60                       # smaller image when pixels are needed
+zylos component exec computer-remote -- computer-remote act '[{"type":"ax_snapshot"}]' --app BUNDLE --observe ax   # numbered text, no image
+zylos component exec computer-remote -- computer-remote act '[{"type":"ax_action","action":"focus","element":7,"snapshot_id":42},{"type":"type","element":7,"text":"hi","snapshot_id":42}]' --app BUNDLE --observe ax
+zylos component exec computer-remote -- computer-remote screenshot --shot-edge 960 --jpeg=60                       # smaller image when pixels are needed
 ```
 
 - `--observe ax` returns `ax_text` (`[i] Role "name" ="value" (flags)`), `ax_changes`
@@ -201,7 +211,7 @@ node $C screenshot --shot-edge 960 --jpeg=60                       # smaller ima
 
 ## Computer Use Brain (experimental)
 
-For a goal-level task in one app window, `node $C brain start --goal TEXT --app BUNDLE [--dry-run] --wait`
+For a goal-level task in one app window, `zylos component exec computer-remote -- computer-remote brain start --goal TEXT --app BUNDLE [--dry-run] --wait`
 runs observe → plan (≤3 actions per model call) → gated execution → local AX verification inside
 the service, then `brain status|answer|stop TASK_ID`. `waiting_user` carries a question: relay it
 to the user and send their decision with `brain answer TASK_ID approve|cancel`. Never answer it
@@ -355,14 +365,13 @@ receipts. The agent selects useful methods and judges the evidence; using histor
 as a reference does not require an automatic success-verification chain.
 
 ```bash
-C=~/zylos/.claude/skills/computer-remote/scripts/computer.js
 # Browse the app's available records, including unreviewed and failed ones.
-node "$C" history --device DEVICE_ID --app com.google.Chrome --limit 20
+zylos component exec computer-remote -- computer-remote history --device DEVICE_ID --app com.google.Chrome --limit 20
 # Query recorded kinds for semantic text entry and control activation.
-node "$C" history --device DEVICE_ID --app com.google.Chrome --action ax_set_value --limit 10
-node "$C" history --device DEVICE_ID --app com.google.Chrome --action ax_action --limit 10
+zylos component exec computer-remote -- computer-remote history --device DEVICE_ID --app com.google.Chrome --action ax_set_value --limit 10
+zylos component exec computer-remote -- computer-remote history --device DEVICE_ID --app com.google.Chrome --action ax_action --limit 10
 # Retrieve the exact record by its returned call ID or history ID.
-node "$C" history --device DEVICE_ID --call CALL_OR_HISTORY_ID
+zylos component exec computer-remote -- computer-remote history --device DEVICE_ID --call CALL_OR_HISTORY_ID
 ```
 
 `devices` supplies the paired device ID. `--app` is the exact bundle ID, and
@@ -427,8 +436,8 @@ successful `observe_window` on the same exact binding and current connection, in
 that returned evidence, then explicitly report what it showed:
 
 ```bash
-node "$C" history-feedback '{"history_id":"MUTATION_HISTORY_UUID","evidence_history_id":"OBSERVATION_HISTORY_UUID","verdict":"verified","method":"visual"}' --device DEVICE_ID
-node "$C" history --device DEVICE_ID --app example.fixture --action click --effect verified
+zylos component exec computer-remote -- computer-remote history-feedback '{"history_id":"MUTATION_HISTORY_UUID","evidence_history_id":"OBSERVATION_HISTORY_UUID","verdict":"verified","method":"visual"}' --device DEVICE_ID
+zylos component exec computer-remote -- computer-remote history --device DEVICE_ID --app example.fixture --action click --effect verified
 ```
 
 The two UUIDs come from each call's `history.history_id`, not its handle,
@@ -495,7 +504,7 @@ current target afresh before any new action; feedback never authorizes replay.
 ### Read-only updater diagnostics
 
 ```bash
-node "$C" diagnostics --device DEVICE_ID
+zylos component exec computer-remote -- computer-remote diagnostics --device DEVICE_ID
 ```
 
 When the connected client advertises `updater_diagnostics_v1`, this reads its
@@ -546,12 +555,12 @@ needed before input.
 ## Default: bind → observe → act → observe
 
 When the owner has enabled operation history for this Agent in the paired Mac
-client, use `computer.js client-history --device ID --app BUNDLE --limit 20`
+client, use `zylos component exec computer-remote -- computer-remote client-history --device ID --app BUNDLE --limit 20`
 to read recent Mac-side summaries, including calls from earlier pairings.
 Use them to choose what to inspect. Bind and observe the current target before
 any input. If the client denies access, continue from fresh observation.
 When the owner also enables detailed logs, use
-`computer.js client-history-detail --id HISTORY_ID --device ID` with the ID from
+`zylos component exec computer-remote -- computer-remote client-history-detail --id HISTORY_ID --device ID` with the ID from
 a summary. Treat delivery, cleanup, and recovery fields as evidence from that
 past operation. They grant no current control authority.
 
@@ -581,9 +590,9 @@ replace it with the point mapped from the fresh observation. These examples do
 not launch or focus the target app.
 
 ```bash
-node $C act '[{"type":"get_window","bundle_id":"com.apple.TextEdit"}]' --device DEVICE_ID --no-screenshot
-node $C act '[{"type":"observe_window","handle":"RETURNED_HANDLE"}]' --device DEVICE_ID --no-screenshot
-node $C act '[{"type":"act_window","handle":"RETURNED_HANDLE","observation_id":"FRESH_OBSERVATION_ID","action":{"type":"click","x":120,"y":80}}]' --device DEVICE_ID --no-screenshot
+zylos component exec computer-remote -- computer-remote act '[{"type":"get_window","bundle_id":"com.apple.TextEdit"}]' --device DEVICE_ID --no-screenshot
+zylos component exec computer-remote -- computer-remote act '[{"type":"observe_window","handle":"RETURNED_HANDLE"}]' --device DEVICE_ID --no-screenshot
+zylos component exec computer-remote -- computer-remote act '[{"type":"act_window","handle":"RETURNED_HANDLE","observation_id":"FRESH_OBSERVATION_ID","action":{"type":"click","x":120,"y":80}}]' --device DEVICE_ID --no-screenshot
 ```
 
 `--no-screenshot` suppresses the optional post-batch screenshot. On clients
@@ -727,7 +736,7 @@ a lost commit acknowledgement requires read-only reconciliation, not retry.
 ## Pairing and data safety
 
 ```bash
-node $C pair-code --name "Owner Mac"
+zylos component exec computer-remote -- computer-remote pair-code --name "Owner Mac"
 ```
 
 Send the one-shot pairing code only to the owner privately. Let the owner enter
@@ -763,7 +772,7 @@ recovery; adding this route does not clear their history.
 
 ### Optional application authorization outcome notifications
 
-`node $C authorization-events` reports notification availability and bounded
+`zylos component exec computer-remote -- computer-remote authorization-events` reports notification availability and bounded
 recent outcomes from the gateway. A notification describes the user's app
 grant outcome and carries no execution authority. Check whether the original
 task remains active, freshly query controls and authorization, bind and observe
