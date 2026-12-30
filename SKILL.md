@@ -697,7 +697,7 @@ for exact receiver binding, navigation and recovery.
 | `foreground_resource_busy`, `foreground_target_changed` | Yield the current foreground action. Observe/replan a new step or defer the shared resource; no blind input retry. |
 | `wait_for_authorization` / `waiting_for_authorization` | Wait for owner-local authorization or monitoring repair; no foreground/alternate-route bypass. |
 | `focus_handoff_pending`, `background_cleanup_pending` | Inspect the tracked outcome read-only. Wait for the affected input resource to become eligible, then obtain a fresh observation and plan the remaining action. |
-| `native_cleanup_pending` | Keep writes to that input resource blocked; inspect available state read-only. Idle is not cleanup proof. |
+| `native_cleanup_pending` | Check input_reset. The Agent lane attempts one computer.reset_input_session only for confirmed unsent, zero-execution requests on a recovery-capable idle client. Never replay. If reset succeeded, reacquire handles and observe the target again before planning new input. cleanupVerified=false means previous cleanup was unproven. Inspect the effect read-only. If recovery failed or is absent, keep writes blocked. |
 | `permission_missing` | Report the exact missing grant; owner completes OS authorization locally. |
 | `device_offline` | Tell the owner once; do not poll in a loop. |
 | `device_timeout`, `helper_timeout` | Preserve partial/unknown delivery and cleanup. Inspect read-only, never replay the write. Record the ordered incident if unresolved. |
