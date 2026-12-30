@@ -317,7 +317,43 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
   const strictAxScope = new StrictAxObservationScope();
   const captureOnlyScope = new CaptureOnlyScope();
 
-  async function executeInner(body) {
+  // The agent lane and Brain share this path. Recover a refused dispatch
+  // once, never the batch itself. Old clients lack release verification.
+  const resetting = new WeakSet();
+  async function recoverPendingInput(out, conn, device, session, strictState) {
+    const details = out.error?.details;
+    if (out.error?.code !== 'native_cleanup_pending' || out.status !== 'error'
+      || out.executed !== 0 || out.execution?.delivery_state && out.execution.delivery_state !== 'not_sent'
+      || details?.blocked !== true || !Array.isArray(details.native_request_ids)
+      || !details.native_request_ids.length
+      || (out.action_results != null && (!Array.isArray(out.action_results)
+        || out.action_results.some(a => a?.execution?.delivery_state !== 'not_sent')))
+      || details?.reason !== 'native_cleanup_unverified'
+      || details.delivery_state !== 'not_sent' || details.events_posted !== 0
+      || details.automatic_replay_allowed !== false || !conn?.capabilities.includes('input_session_reset_v2')
+      || hub.live(device) !== conn || hub.sessions.get(device)?.id !== session.id
+      || conn.state !== 'idle' || conn.pending.size || resetting.has(conn) || conn.pause?.paused
+      || out.client_state?.paused || out.client_state?.stopped) return;
+    resetting.add(conn);
+    elementIndex.forget(strictState);
+    out.requires_observation = true;
+    out.automatic_replay_allowed = false;
+    out.retry_input = false;
+    delete out.retryable;
+    try {
+      const response = await executeInner({ device, action: 'computer.reset_input_session' }, session.id);
+      const result = response.body;
+      out.input_reset = result?.status === 'ok' && result.reset === true
+        ? { reset: true, cleanupVerified: result.cleanupVerified === true }
+        : { reset: false, code: result?.error?.code || result?.error || 'input_reset_failed' };
+    } catch {
+      out.input_reset = { reset: false, code: 'input_reset_failed' };
+    } finally {
+      resetting.delete(conn);
+    }
+  }
+
+  async function executeInner(body, expectedSessionId = null) {
     const d = resolveDevice(body.device);
     const received = performance.now();
     const p = body.params && typeof body.params === 'object' ? body.params : {};
@@ -330,6 +366,9 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
     }
     if (body.action === 'computer.reset_input_session') {
       const session = hub.session(d.device_id, 0, now());
+      if (expectedSessionId && session.id !== expectedSessionId) {
+        return { device_id: d.device_id, status_code: 409, body: { error: 'input_session_reset_session_expired' } };
+      }
       if (session.rateLimited) return { device_id: d.device_id, status_code: 429, body: { error: 'rate_limited' } };
       const r = await hub.dispatch(d.device_id, {
         call_id: crypto.randomUUID(), session_id: session.id,
@@ -485,6 +524,8 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
     const status = typeof r.result.status === 'string' ? r.result.status : 'error';
     diagnostic(log, 'execute_result', { ...context, ...timing, ...resultDiagnostic(r.result) });
     const out = { ...r.result, call_id: callId, session_id: s.id };
+    // A batch cannot supply its own gateway recovery receipt.
+    delete out.input_reset;
     if (postStateAppended) {
       // The appended read-only snapshot is gateway bookkeeping: report the
       // agent's own batch length. Preserve every device error and input barrier.
@@ -521,6 +562,9 @@ export function createAgentLane({ cfg, store, codes, hub, token, log, history, e
     if (origin) out.failure_origin = origin;
     if (origin === 'mac_precondition' && preconditionRetryable(out)) out.retryable = true;
     if (origin === 'cancelled') { out.requires_observation = true; out.automatic_replay_allowed = false; }
+    if (body.action === 'computer.batch' && !responseInvalid) {
+      await recoverPendingInput(out, conn, d.device_id, s, strictState);
+    }
     return { device_id: d.device_id, status_code: statusCode, body: out };
   }
 

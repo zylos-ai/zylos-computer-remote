@@ -415,7 +415,7 @@ export function interpretExecute(data, { save = saveScreenshot, captureBackend, 
   if (body.phase_timing_ms !== undefined) out.phase_timing_ms = safePhaseTiming(body.phase_timing_ms);
   const keyboardTiming = keyboardTimingSteps(body.action_results);
   if (keyboardTiming.length) out.keyboard_timing_ms = keyboardTiming;
-  for (const key of ['call_id', 'session_id', 'history', 'gateway_timing_ms', 'effect_reconciliation', 'diagnostics', 'recovery', 'incident', 'policy_contract', 'task_continuation', 'foreground_context', 'capabilities', 'gateway_capabilities', 'client_state', 'execution', 'dispatch_state', 'delivery_summary', 'requires_observation', 'automatic_replay_allowed', 'retry_input', 'ax_text', 'ax_changes', 'element_snapshot_id', 'post_state_error', 'screenshot_options_applied', 'failure_origin', 'rejected_locally', 'retryable']) {
+  for (const key of ['call_id', 'session_id', 'history', 'gateway_timing_ms', 'effect_reconciliation', 'diagnostics', 'recovery', 'incident', 'policy_contract', 'task_continuation', 'foreground_context', 'capabilities', 'gateway_capabilities', 'client_state', 'execution', 'dispatch_state', 'delivery_summary', 'requires_observation', 'automatic_replay_allowed', 'input_reset', 'retry_input', 'ax_text', 'ax_changes', 'element_snapshot_id', 'post_state_error', 'screenshot_options_applied', 'failure_origin', 'rejected_locally', 'retryable']) {
     if (body[key] !== undefined) out[key] = body[key];
   }
   if (body.native_outcomes !== undefined) out.native_outcomes = safeNativeOutcomes(body.native_outcomes, { includeBundle: true });
